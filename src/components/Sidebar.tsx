@@ -28,15 +28,17 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onSwitchView,
   onToggleBranch,
 }) => {
+  const collapsedBtnClass = isDesktopCollapsed ? 'lg:justify-center lg:px-0 lg:gap-0' : '';
+
   const navBtnClass = (active: boolean) =>
-    `w-full flex items-center gap-gutter-md px-gutter-md py-gutter-sm rounded-md font-label text-label-lg text-left transition-colors duration-state-change whitespace-nowrap ${
+    `w-full flex items-center gap-gutter-md px-gutter-md py-gutter-sm rounded-md font-label text-label-lg text-left transition-colors duration-state-change whitespace-nowrap ${collapsedBtnClass} ${
       active
         ? 'bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary'
         : 'text-light-on-surface-variant dark:text-dark-on-surface-variant hover:bg-light-surface-container dark:hover:bg-dark-surface-container'
     }`;
 
   const branchBtnClass = (active: boolean) =>
-    `w-full flex items-center gap-gutter-md px-gutter-md py-gutter-sm rounded-md font-label text-label-lg text-left transition-colors duration-state-change whitespace-nowrap ${
+    `w-full flex items-center gap-gutter-md px-gutter-md py-gutter-sm rounded-md font-label text-label-lg text-left transition-colors duration-state-change whitespace-nowrap ${collapsedBtnClass} ${
       active
         ? 'bg-light-surface-container dark:bg-dark-surface-container text-light-on-surface dark:text-dark-on-surface'
         : 'text-light-on-surface-variant dark:text-dark-on-surface-variant hover:bg-light-surface-container dark:hover:bg-dark-surface-container'
@@ -69,8 +71,12 @@ export const Sidebar: React.FC<SidebarProps> = ({
           isMobileOpen ? 'translate-x-0' : '-translate-x-full lg:translate-x-0'
         }`}
       >
-        <div className="p-gutter-lg flex flex-col gap-gutter-lg overflow-y-auto">
-          <div className="flex items-center justify-between px-gutter-sm py-gutter-xs gap-gutter-sm">
+        <div className="p-gutter-lg flex flex-col gap-gutter-lg overflow-y-auto overflow-x-hidden">
+          <div
+            className={`flex items-center justify-between py-gutter-xs gap-gutter-sm ${
+              isDesktopCollapsed ? 'lg:flex-col lg:items-center lg:px-0' : 'px-gutter-sm'
+            }`}
+          >
             <div className="flex items-center gap-gutter-md min-w-0">
               <div className="w-9 h-9 shrink-0 rounded-md bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary flex items-center justify-center">
                 <span className="material-symbols-outlined text-[20px]" aria-hidden="true">
@@ -330,7 +336,11 @@ export const Sidebar: React.FC<SidebarProps> = ({
         </div>
 
         <div className="p-gutter-lg border-t border-light-outline-variant dark:border-dark-outline-variant">
-          <div className="rounded-md bg-light-surface-container/80 dark:bg-dark-surface-container/80 p-gutter-sm flex items-center gap-gutter-md">
+          <div
+            className={`rounded-md bg-light-surface-container/80 dark:bg-dark-surface-container/80 p-gutter-sm flex items-center gap-gutter-md ${
+              isDesktopCollapsed ? 'lg:justify-center lg:p-gutter-xs lg:gap-0' : ''
+            }`}
+          >
             <div className="w-8 h-8 shrink-0 rounded-full bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary flex items-center justify-center font-label text-label-md">
               KA
             </div>
