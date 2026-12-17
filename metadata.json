@@ -1,0 +1,8 @@
+{
+  "name": "AarFleet",
+  "description": "Enterprise Transport Management & 14-View Fleet Operations Command for Tamil Nadu logistics corridors.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
