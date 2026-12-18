@@ -1,21 +1,27 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
-  authenticateUser,
-  initiateGoogleAuth,
-} from '../../services/fleetService';
-import type { AuthUser, FleetAppState } from '../../types/fleet';
+  initiateGoogleOAuth,
+  signInWithIdentifier,
+} from '../../services/supabaseFleetService';
+import type { AuthContext, FleetAppState } from '../../types/fleet';
 import { AuthSplitLayout } from '../AuthSplitLayout';
 
 interface LoginGatewayViewProps {
   state: FleetAppState;
+  driverOnly?: boolean;
+  initialError?: string | null;
+  showRegisterCta?: boolean;
   isDark: boolean;
   onToggleTheme: () => void;
   onNavigateRoute: (path: string) => void;
-  onLoginSuccess: (user: AuthUser, remember?: boolean) => void;
+  onLoginSuccess: (ctx: AuthContext) => void;
 }
 
 export const LoginGatewayView: React.FC<LoginGatewayViewProps> = ({
   state,
+  driverOnly = false,
+  initialError = null,
+  showRegisterCta = false,
   isDark,
   onToggleTheme,
   onNavigateRoute,
@@ -25,26 +31,37 @@ export const LoginGatewayView: React.FC<LoginGatewayViewProps> = ({
   const [password, setPassword] = useState('');
   const [keepSignedIn, setKeepSignedIn] = useState(true);
   const [showPassword, setShowPassword] = useState(false);
+  const [isSubmitting, setIsSubmitting] = useState(false);
   const [infoNotice, setInfoNotice] = useState<string | null>(null);
-  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [errorMsg, setErrorMsg] = useState<string | null>(initialError);
 
-  const handleSubmit = (e: React.FormEvent) => {
+  useEffect(() => {
+    if (initialError) {
+      setErrorMsg(initialError);
+    }
+  }, [initialError]);
+
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMsg(null);
     setInfoNotice(null);
-    const res = authenticateUser(state, identifier, password, false);
-    if (!res.ok || !res.user) {
-      setErrorMsg(res.error || 'Authentication failed.');
-      return;
+    setIsSubmitting(true);
+    try {
+      const ctx = await signInWithIdentifier(identifier, password, driverOnly);
+      onLoginSuccess(ctx);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Authentication failed.');
+    } finally {
+      setIsSubmitting(false);
     }
-    onLoginSuccess(res.user, keepSignedIn);
   };
 
-  const handleGoogleContinue = () => {
+  const handleGoogleContinue = async () => {
     setErrorMsg(null);
-    const res = initiateGoogleAuth();
-    if (!res.ok && res.notice) {
-      setInfoNotice(res.notice);
+    try {
+      await initiateGoogleOAuth('login');
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Google OAuth failed.');
     }
   };
 
@@ -81,7 +98,18 @@ export const LoginGatewayView: React.FC<LoginGatewayViewProps> = ({
             <span className="material-symbols-outlined text-[16px] shrink-0 mt-0.5" aria-hidden="true">
               error
             </span>
-            <span>{errorMsg}</span>
+            <div className="flex flex-col gap-1.5">
+              <span>{errorMsg}</span>
+              {showRegisterCta && !driverOnly && (
+                <button
+                  type="button"
+                  onClick={() => onNavigateRoute('/signup')}
+                  className="self-start font-label text-label-md underline underline-offset-4 hover:opacity-80"
+                >
+                  Register your Transport Agency →
+                </button>
+              )}
+            </div>
           </div>
         )}
 
@@ -172,9 +200,10 @@ export const LoginGatewayView: React.FC<LoginGatewayViewProps> = ({
 
           <button
             type="submit"
-            className="w-full h-11 rounded-md bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary font-label text-label-lg hover:opacity-90 transition-opacity whitespace-nowrap"
+            disabled={isSubmitting}
+            className="w-full h-11 rounded-md bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary font-label text-label-lg hover:opacity-90 disabled:opacity-60 transition-opacity whitespace-nowrap"
           >
-            Sign In
+            {isSubmitting ? 'Signing In...' : 'Sign In'}
           </button>
         </form>
 

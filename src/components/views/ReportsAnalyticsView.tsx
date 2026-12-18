@@ -1,19 +1,17 @@
-import React, { useState } from 'react';
-import {
-  MONTHLY_REVENUE_SERIES,
-  TOP_ROUTE_UTILIZATION,
-  formatINR,
-} from '../../data/initialData';
-import type { FuelLog, GstInvoice } from '../../types/fleet';
+import React, { useMemo, useState } from 'react';
+import { formatINR } from '../../data/initialData';
+import type { BookingTrip, FuelLog, GstInvoice } from '../../types/fleet';
 
 interface ReportsAnalyticsViewProps {
   invoices: GstInvoice[];
   fuelLogs: FuelLog[];
+  trips?: BookingTrip[];
 }
 
 export const ReportsAnalyticsView: React.FC<ReportsAnalyticsViewProps> = ({
   invoices,
   fuelLogs,
+  trips = [],
 }) => {
   const [hoveredMonth, setHoveredMonth] = useState<string | null>(null);
 
@@ -26,11 +24,46 @@ export const ReportsAnalyticsView: React.FC<ReportsAnalyticsViewProps> = ({
           fuelLogs.reduce((sum, f) => sum + f.efficiencyKmPerL, 0) /
           fuelLogs.length
         ).toFixed(2)
-      : '3.54';
+      : '0.00';
+
+  const monthlySeries = useMemo(() => {
+    const totalRevLakhs = Number(
+      (invoices.reduce((sum, i) => sum + i.total, 0) / 100000).toFixed(2)
+    );
+    const totalFuelLakhs = Number(
+      (fuelLogs.reduce((sum, f) => sum + f.fuelCost, 0) / 100000).toFixed(2)
+    );
+    const monthName = new Date().toLocaleDateString('en-IN', { month: 'short' });
+    const maxVal = Math.max(1, totalRevLakhs, totalFuelLakhs);
+    return [
+      {
+        month: monthName,
+        revenueLakhs: totalRevLakhs,
+        fuelLakhs: totalFuelLakhs,
+        revenuePct: Math.round((totalRevLakhs / maxVal) * 100),
+        fuelPct: Math.round((totalFuelLakhs / maxVal) * 100),
+      },
+    ];
+  }, [invoices, fuelLogs]);
+
+  const routeUtilization = useMemo(() => {
+    const counts = new Map<string, number>();
+    trips.forEach((t) => {
+      const key = `${t.origin} ↔ ${t.destination}`;
+      counts.set(key, (counts.get(key) || 0) + 1);
+    });
+    const maxCount = Math.max(1, ...Array.from(counts.values()));
+    return Array.from(counts.entries())
+      .slice(0, 5)
+      .map(([route, activeUnits]) => ({
+        route,
+        activeUnits,
+        utilizationPct: Math.round((activeUnits / maxCount) * 100),
+      }));
+  }, [trips]);
 
   const activeMetric =
-    MONTHLY_REVENUE_SERIES.find((m) => m.month === hoveredMonth) ||
-    MONTHLY_REVENUE_SERIES[MONTHLY_REVENUE_SERIES.length - 1];
+    monthlySeries.find((m) => m.month === hoveredMonth) || monthlySeries[0];
 
   return (
     <section className="flex flex-col gap-gutter-lg">
@@ -59,7 +92,7 @@ export const ReportsAnalyticsView: React.FC<ReportsAnalyticsViewProps> = ({
           </header>
 
           <div className="h-48 flex items-end justify-between gap-gutter-md pt-gutter-lg border-b border-light-outline-variant dark:border-dark-outline-variant pb-gutter-sm">
-            {MONTHLY_REVENUE_SERIES.map((item) => (
+            {monthlySeries.map((item) => (
               <button
                 key={item.month}
                 type="button"
@@ -90,22 +123,28 @@ export const ReportsAnalyticsView: React.FC<ReportsAnalyticsViewProps> = ({
             Top Tamil Nadu Routes &amp; Utilization
           </h2>
           <div className="flex flex-col gap-gutter-md">
-            {TOP_ROUTE_UTILIZATION.map((r) => (
-              <div key={r.route}>
-                <div className="flex justify-between font-body text-body-md mb-gutter-xs">
-                  <span>{r.route}</span>
-                  <span className="tabular-nums font-title">
-                    {r.utilizationPct}% Util.
-                  </span>
+            {routeUtilization.length === 0 ? (
+              <p className="font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                No corridor trips recorded yet. Create a booking to view route utilization.
+              </p>
+            ) : (
+              routeUtilization.map((r) => (
+                <div key={r.route}>
+                  <div className="flex justify-between font-body text-body-md mb-gutter-xs">
+                    <span>{r.route}</span>
+                    <span className="tabular-nums font-title">
+                      {r.utilizationPct}% Util.
+                    </span>
+                  </div>
+                  <div className="w-full h-2 rounded-full bg-light-surface-container-high dark:bg-dark-surface-container-high">
+                    <div
+                      style={{ width: `${r.utilizationPct}%` }}
+                      className="h-2 rounded-full bg-light-primary dark:bg-dark-primary"
+                    />
+                  </div>
                 </div>
-                <div className="w-full h-2 rounded-full bg-light-surface-container-high dark:bg-dark-surface-container-high">
-                  <div
-                    style={{ width: `${r.utilizationPct}%` }}
-                    className="h-2 rounded-full bg-light-primary dark:bg-dark-primary"
-                  />
-                </div>
-              </div>
-            ))}
+              ))
+            )}
           </div>
 
           <div className="grid grid-cols-2 gap-gutter-md pt-gutter-md mt-auto border-t border-light-outline-variant dark:border-dark-outline-variant">

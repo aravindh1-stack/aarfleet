@@ -87,14 +87,10 @@ export const DriversAttendanceView: React.FC<DriversAttendanceViewProps> = ({
     );
   });
 
-  const presentCount =
-    17 + attendance.filter((a) => a.status === 'Present').length;
-  const onTripCount =
-    15 + attendance.filter((a) => a.status === 'On Trip').length;
-  const leaveCount =
-    3 + attendance.filter((a) => a.status === 'Leave').length;
-  const absentCount =
-    1 + attendance.filter((a) => a.status === 'Absent').length;
+  const presentCount = attendance.filter((a) => a.status === 'Present').length;
+  const onTripCount = attendance.filter((a) => a.status === 'On Trip').length;
+  const leaveCount = attendance.filter((a) => a.status === 'Leave').length;
+  const absentCount = attendance.filter((a) => a.status === 'Absent').length;
 
   const handleSaveDriver = (e: React.FormEvent) => {
     e.preventDefault();

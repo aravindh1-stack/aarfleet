@@ -13,20 +13,42 @@ import { LeadsView } from './components/views/LeadsView';
 import { LoginGatewayView } from './components/views/LoginGatewayView';
 import { LogsBillingView } from './components/views/LogsBillingView';
 import { OfficeDashboardView } from './components/views/OfficeDashboardView';
+import { PendingApprovalView } from './components/views/PendingApprovalView';
 import { ReportsAnalyticsView } from './components/views/ReportsAnalyticsView';
 import { SignupView } from './components/views/SignupView';
+import { SuperAdminView } from './components/views/SuperAdminView';
 import {
-  createCompanyWorkspaceAndAdmin,
-  generateDriverUsername,
-  generateTempPassword,
-  loadAuthSession,
-  loadFleetState,
   mapDriverStepToOfficeStatus,
-  saveAuthSession,
-  saveFleetState,
 } from './services/fleetService';
+import { supabase } from './lib/supabase';
+import {
+  EMPTY_FLEET_STATE,
+  createBookingWithInvoiceDb,
+  createDriverViaAdminApi,
+  createLeadDb,
+  createVehicleDb,
+  insertDutyLogDb,
+  insertFuelLogDb,
+  loadWorkspaceState,
+  markInvoicePaidDb,
+  mapUiStepToDispatchStatus,
+  mapUiTripStatusToDispatchStatus,
+  recordBookingAdvanceDb,
+  renewVehicleDocDb,
+  resetDriverPasswordViaAdminApi,
+  resolveAuthContext,
+  signOutSupabase,
+  submitAgencyOnboardingRequest,
+  toggleDriverStatusViaAdminApi,
+  toggleIntegrationDb,
+  updateBookingStatusDb,
+  updateCompanySettingsDb,
+  updateLeadStageDb,
+  upsertDriverAttendanceDb,
+} from './services/supabaseFleetService';
 import type {
   AttendanceStatus,
+  AuthContext,
   AuthUser,
   BookingTab,
   BottomSheetState,
@@ -41,11 +63,20 @@ import type {
   LeadStage,
   LogsTab,
   OfficeViewId,
+  SuperAdminRoute,
   TripStatus,
 } from './types/fleet';
 
 interface ParsedRoute {
-  area: 'landing' | 'signup' | 'login' | 'office' | 'driver';
+  area:
+    | 'landing'
+    | 'signup'
+    | 'login'
+    | 'auth-callback'
+    | 'pending-approval'
+    | 'super-admin'
+    | 'office'
+    | 'driver';
   officeView: OfficeViewId;
   bookingTab: BookingTab;
   bookingId?: string;
@@ -53,10 +84,15 @@ interface ParsedRoute {
   logsTab: LogsTab;
   integrationsTab: IntegrationsSettingsTab;
   driverRoute: DriverPortalRoute;
+  superAdminRoute?: SuperAdminRoute;
+  superAdminTenantId?: string;
 }
 
 function parsePathname(pathname: string): ParsedRoute {
-  const clean = pathname.replace(/\/+$/, '') || '/';
+  const pathOnly = pathname.split('?')[0].split('#')[0];
+  const clean = pathOnly.replace(/\/+$/, '') || '/';
+
+  const baseSuperAdmin: SuperAdminRoute = '/super-admin/dashboard';
 
   if (clean === '/') {
     return {
@@ -67,6 +103,61 @@ function parsePathname(pathname: string): ParsedRoute {
       logsTab: 'duty',
       integrationsTab: 'integrations',
       driverRoute: '/driver/home',
+      superAdminRoute: baseSuperAdmin,
+    };
+  }
+
+  if (clean === '/auth/callback') {
+    return {
+      area: 'auth-callback',
+      officeView: 'office-dashboard',
+      bookingTab: 'create',
+      driverTab: 'directory',
+      logsTab: 'duty',
+      integrationsTab: 'integrations',
+      driverRoute: '/driver/home',
+      superAdminRoute: baseSuperAdmin,
+    };
+  }
+
+  if (clean === '/pending-approval') {
+    return {
+      area: 'pending-approval',
+      officeView: 'office-dashboard',
+      bookingTab: 'create',
+      driverTab: 'directory',
+      logsTab: 'duty',
+      integrationsTab: 'integrations',
+      driverRoute: '/driver/home',
+      superAdminRoute: baseSuperAdmin,
+    };
+  }
+
+  if (clean === '/admin/approvals' || clean.startsWith('/super-admin')) {
+    let superAdminRoute: SuperAdminRoute = '/super-admin/dashboard';
+    let superAdminTenantId: string | undefined;
+
+    if (clean === '/admin/approvals' || clean === '/super-admin/approvals') {
+      superAdminRoute = '/super-admin/approvals';
+    } else if (clean === '/super-admin/tenants') {
+      superAdminRoute = '/super-admin/tenants';
+    } else if (clean.startsWith('/super-admin/tenants/')) {
+      superAdminRoute = '/super-admin/tenants';
+      superAdminTenantId = clean.replace('/super-admin/tenants/', '').trim() || undefined;
+    } else if (clean === '/super-admin/audit') {
+      superAdminRoute = '/super-admin/audit';
+    }
+
+    return {
+      area: 'super-admin',
+      officeView: 'office-dashboard',
+      bookingTab: 'create',
+      driverTab: 'directory',
+      logsTab: 'duty',
+      integrationsTab: 'integrations',
+      driverRoute: '/driver/home',
+      superAdminRoute,
+      superAdminTenantId,
     };
   }
 
@@ -297,9 +388,15 @@ const VIEW_TITLES: Record<OfficeViewId, string> = {
 };
 
 export default function App() {
-  const [state, setState] = useState<FleetAppState>(loadFleetState);
-  const [currentUser, setCurrentUser] = useState<AuthUser | null>(loadAuthSession);
-  const [rememberSession, setRememberSession] = useState<boolean>(true);
+  const [state, setState] = useState<FleetAppState>(EMPTY_FLEET_STATE);
+  const [authContext, setAuthContext] = useState<AuthContext>({ status: 'unauthenticated' });
+  const [authReady, setAuthReady] = useState<boolean>(false);
+  const [isWorkspaceLoading, setIsWorkspaceLoading] = useState<boolean>(false);
+
+  const currentUser: AuthUser | null =
+    authContext.status === 'workspace_member' || authContext.status === 'platform_admin'
+      ? authContext.user
+      : null;
   const [pathname, setPathname] = useState<string>(() => {
     if (typeof window !== 'undefined') {
       return window.location.pathname || '/';
@@ -344,40 +441,182 @@ export default function App() {
     return () => window.removeEventListener('popstate', onPopState);
   }, []);
 
-  // Route guard & automatic redirects based on auth state and role
+  const refreshAuthContext = async (): Promise<AuthContext> => {
+    const ctx = await resolveAuthContext();
+    setAuthContext(ctx);
+    return ctx;
+  };
+
+  // Hydrate Supabase Auth session on mount and subscribe to auth changes
   useEffect(() => {
-    const clean = pathname.replace(/\/+$/, '') || '/';
-    if (clean === '/') {
-      return;
+    let mounted = true;
+    const initAuth = async () => {
+      try {
+        const ctx = await resolveAuthContext();
+        if (mounted) {
+          setAuthContext(ctx);
+        }
+      } catch {
+        if (mounted) setAuthContext({ status: 'unauthenticated' });
+      } finally {
+        if (mounted) setAuthReady(true);
+      }
+    };
+    initAuth();
+
+    if (!supabase) {
+      return () => {
+        mounted = false;
+      };
     }
 
-    if (!currentUser) {
-      if (clean !== '/login' && clean !== '/signup') {
-        navigateRoute('/login', true);
+    const { data: sub } = supabase.auth.onAuthStateChange(async (event) => {
+      if (event === 'SIGNED_OUT') {
+        if (mounted) {
+          setAuthContext({ status: 'unauthenticated' });
+          setState(EMPTY_FLEET_STATE);
+        }
+      } else if (event === 'SIGNED_IN' || event === 'TOKEN_REFRESHED') {
+        const ctx = await resolveAuthContext();
+        if (mounted) {
+          setAuthContext(ctx);
+        }
+      }
+    });
+
+    return () => {
+      mounted = false;
+      sub.subscription.unsubscribe();
+    };
+  }, []);
+
+  // Load tenant-scoped workspace data from Supabase when authenticated as a workspace member
+  useEffect(() => {
+    if (authContext.status !== 'workspace_member') return;
+    let active = true;
+    setIsWorkspaceLoading(true);
+    loadWorkspaceState(authContext.user)
+      .then((loaded) => {
+        if (active) setState(loaded);
+      })
+      .catch((err) => {
+        if (active) {
+          showToast(
+            err instanceof Error ? err.message : 'Failed to load workspace data.'
+          );
+        }
+      })
+      .finally(() => {
+        if (active) setIsWorkspaceLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [
+    authContext.status,
+    authContext.status === 'workspace_member' ? authContext.user.id : '',
+    authContext.status === 'workspace_member' ? authContext.user.company_id : '',
+  ]);
+
+  // Handle /auth/callback OAuth redirect cleanly (never fall back to old demo page)
+  useEffect(() => {
+    if (!authReady) return;
+    const clean = pathname.split('?')[0].split('#')[0].replace(/\/+$/, '') || '/';
+    if (clean !== '/auth/callback') return;
+
+    const params = new URLSearchParams(window.location.search);
+    const intent = params.get('intent') || 'login';
+
+    const handleCallback = async () => {
+      const ctx = await refreshAuthContext();
+      if (ctx.status === 'platform_admin') {
+        navigateRoute('/super-admin/dashboard', true);
+      } else if (ctx.status === 'workspace_member') {
+        navigateRoute(
+          ctx.user.role === 'driver' ? '/driver/home' : '/office/dashboard',
+          true
+        );
+      } else if (ctx.status === 'pending_approval') {
+        navigateRoute('/pending-approval', true);
+      } else if (ctx.status === 'suspended') {
+        await signOutSupabase();
+        setAuthContext({ status: 'unauthenticated' });
+        navigateRoute('/login?error=suspended', true);
+      } else if (ctx.status === 'unassigned') {
+        if (intent === 'signup') {
+          navigateRoute('/signup', true);
+        } else {
+          const emailParam = ctx.email ? `&email=${encodeURIComponent(ctx.email)}` : '';
+          await signOutSupabase();
+          setAuthContext({ status: 'unauthenticated' });
+          navigateRoute(`/login?error=unassigned${emailParam}`, true);
+        }
+      } else {
+        navigateRoute('/login?error=unassigned', true);
+      }
+    };
+
+    handleCallback();
+  }, [authReady, pathname]);
+
+  // Strict RBAC route guards
+  useEffect(() => {
+    if (!authReady) return;
+    const clean = pathname.split('?')[0].split('#')[0].replace(/\/+$/, '') || '/';
+    if (clean === '/auth/callback') return;
+
+    if (authContext.status === 'unauthenticated') {
+      if (
+        clean !== '/' &&
+        clean !== '/login' &&
+        clean !== '/signup' &&
+        clean !== '/driver/login'
+      ) {
+        navigateRoute(clean.startsWith('/driver') ? '/driver/login' : '/login', true);
       }
       return;
     }
 
-    if (currentUser.role === 'driver') {
-      if (
-        clean === '/login' ||
-        clean === '/signup' ||
-        clean === '/driver/login' ||
-        clean.startsWith('/office')
-      ) {
+    if (authContext.status === 'unassigned') {
+      if (clean !== '/signup') {
+        navigateRoute('/signup', true);
+      }
+      return;
+    }
+
+    if (authContext.status === 'suspended') {
+      signOutSupabase().then(() => {
+        setAuthContext({ status: 'unauthenticated' });
+        navigateRoute('/login?error=suspended', true);
+      });
+      return;
+    }
+
+    if (authContext.status === 'pending_approval') {
+      if (clean !== '/pending-approval') {
+        navigateRoute('/pending-approval', true);
+      }
+      return;
+    }
+
+    if (authContext.status === 'platform_admin') {
+      if (!clean.startsWith('/super-admin/')) {
+        navigateRoute('/super-admin/dashboard', true);
+      }
+      return;
+    }
+
+    // Authenticated workspace member: never serve the old landing/demo page
+    if (authContext.user.role === 'driver') {
+      if (!clean.startsWith('/driver/') || clean === '/driver/login') {
         navigateRoute('/driver/home', true);
       }
     } else {
-      if (
-        clean === '/login' ||
-        clean === '/signup' ||
-        clean === '/driver/login' ||
-        clean.startsWith('/driver')
-      ) {
+      if (!clean.startsWith('/office/')) {
         navigateRoute('/office/dashboard', true);
       }
     }
-  }, [currentUser, pathname]);
+  }, [authReady, authContext, pathname]);
 
   // Auto-expand active branch when navigating
   const parsed = parsePathname(pathname);
@@ -401,16 +640,8 @@ export default function App() {
   }, [parsed.area, parsed.officeView, parsed.bookingId, state.selectedBookingId]);
 
   useEffect(() => {
-    saveFleetState(state);
-  }, [state]);
-
-  useEffect(() => {
-    saveAuthSession(currentUser, rememberSession);
-  }, [currentUser, rememberSession]);
-
-  useEffect(() => {
     if (!toastMessage) return;
-    const timer = window.setTimeout(() => setToastMessage(null), 2800);
+    const timer = window.setTimeout(() => setToastMessage(null), 3200);
     return () => window.clearTimeout(timer);
   }, [toastMessage]);
 
@@ -429,36 +660,49 @@ export default function App() {
     }
   };
 
-  const handleLoginSuccess = (user: AuthUser, remember = true) => {
-    setRememberSession(remember);
-    setCurrentUser(user);
-    if (user.role === 'driver') {
-      navigateRoute('/driver/home');
-      showToast(`Signed in as ${user.name}`);
-    } else {
-      navigateRoute('/office/dashboard');
-      showToast(`Signed in to ${state.company.name}`);
+  const handleLoginSuccess = (ctx: AuthContext) => {
+    setAuthContext(ctx);
+    if (ctx.status === 'platform_admin') {
+      navigateRoute('/super-admin/dashboard');
+      showToast('Signed in to AarGa Hub Super Admin');
+    } else if (ctx.status === 'pending_approval') {
+      navigateRoute('/pending-approval');
+      showToast('Your agency application is under verification');
+    } else if (ctx.status === 'workspace_member') {
+      if (ctx.user.role === 'driver') {
+        navigateRoute('/driver/home');
+        showToast(`Signed in as ${ctx.user.name}`);
+      } else {
+        navigateRoute('/office/dashboard');
+        showToast(`Signed in as ${ctx.user.name}`);
+      }
     }
   };
 
-  const handleSignupSubmit = (payload: {
-    companyName: string;
+  const handleSignupSubmit = async (payload: {
+    legalName: string;
+    tradeName: string;
     ownerName: string;
-    contact: string;
-    password: string;
+    email: string;
+    phone: string;
+    city: string;
+    stateName: string;
     gstin: string;
+    fleetSize: number;
+    password: string;
   }) => {
-    const { nextState, adminUser } = createCompanyWorkspaceAndAdmin(state, payload);
-    setState(nextState);
-    setCurrentUser(adminUser);
-    navigateRoute('/office/dashboard');
-    showToast(`Workspace created for ${nextState.company.name}`);
+    const nextCtx = await submitAgencyOnboardingRequest(payload);
+    setAuthContext(nextCtx);
+    navigateRoute('/pending-approval');
+    showToast(`Application submitted for ${payload.legalName}`);
   };
 
-  const handleLogout = () => {
+  const handleLogout = async () => {
     const wasDriver = currentUser?.role === 'driver';
-    setCurrentUser(null);
-    navigateRoute(wasDriver ? '/login' : '/');
+    await signOutSupabase();
+    setAuthContext({ status: 'unauthenticated' });
+    setState(EMPTY_FLEET_STATE);
+    navigateRoute(wasDriver ? '/driver/login' : '/login');
     showToast('Signed out');
   };
 
@@ -476,45 +720,55 @@ export default function App() {
 
   // ==================== OFFICE MUTATIONS ====================
 
-  const handleMoveLeadStage = (leadId: string, nextStage: LeadStage) => {
-    setState((prev) => ({
-      ...prev,
-      leads: prev.leads.map((l) =>
-        l.id === leadId ? { ...l, stage: nextStage } : l
-      ),
-    }));
-    showToast(`Lead moved to ${nextStage}`);
+  const handleMoveLeadStage = async (leadId: string, nextStage: LeadStage) => {
+    try {
+      await updateLeadStageDb(state.company.company_id, leadId, nextStage);
+      setState((prev) => ({
+        ...prev,
+        leads: prev.leads.map((l) =>
+          l.id === leadId ? { ...l, stage: nextStage } : l
+        ),
+      }));
+      showToast(`Lead moved to ${nextStage}`);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Failed to update lead stage.');
+    }
   };
 
-  const handleConvertLeadToBooking = (lead: LeadItem) => {
-    setState((prev) => ({
-      ...prev,
-      leads: prev.leads.map((l) =>
-        l.id === lead.id ? { ...l, stage: 'Converted' } : l
-      ),
-    }));
-    setBookingPrefill({
-      consignee: lead.company,
-      baseFreight: lead.estimatedValue,
-    });
-    navigateRoute('/office/bookings/new');
-    showToast(`Converted ${lead.company} to Booking Engine`);
+  const handleConvertLeadToBooking = async (lead: LeadItem) => {
+    try {
+      await updateLeadStageDb(state.company.company_id, lead.id, 'Converted');
+      setState((prev) => ({
+        ...prev,
+        leads: prev.leads.map((l) =>
+          l.id === lead.id ? { ...l, stage: 'Converted' } : l
+        ),
+      }));
+      setBookingPrefill({
+        consignee: lead.company,
+        baseFreight: lead.estimatedValue,
+      });
+      navigateRoute('/office/bookings/new');
+      showToast(`Converted ${lead.company} to Booking Engine`);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Failed to convert lead.');
+    }
   };
 
-  const handleAddLead = (payload: Omit<LeadItem, 'id' | 'company_id'>) => {
-    const newLead: LeadItem = {
-      ...payload,
-      company_id: state.company.company_id,
-      id: `lead-${Date.now()}`,
-    };
-    setState((prev) => ({
-      ...prev,
-      leads: [newLead, ...prev.leads],
-    }));
-    showToast(`Lead added: ${payload.company}`);
+  const handleAddLead = async (payload: Omit<LeadItem, 'id' | 'company_id'>) => {
+    try {
+      const newLead = await createLeadDb(state.company.company_id, payload);
+      setState((prev) => ({
+        ...prev,
+        leads: [newLead, ...prev.leads],
+      }));
+      showToast(`Lead added: ${payload.company}`);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Failed to add lead.');
+    }
   };
 
-  const handleCreateBooking = (payload: {
+  const handleCreateBooking = async (payload: {
     origin: string;
     destination: string;
     vehicleReg: string;
@@ -528,100 +782,66 @@ export default function App() {
     fastagToll: number;
     gstType: 'intra' | 'inter';
   }) => {
-    const subtotal = payload.baseFreight + payload.fastagToll;
-    const gstAmount = Math.round(subtotal * 0.12);
-    const totalPayable = subtotal + gstAmount;
-    const nextCodeNum = 941 + state.trips.length;
-    const newTripId = `trip-${Date.now()}`;
-    const newBookingCode = `BK-2026-0${nextCodeNum}`;
-
-    const newTrip = {
-      id: newTripId,
-      company_id: state.company.company_id,
-      bookingCode: newBookingCode,
-      vehicleReg: payload.vehicleReg,
-      vehicleType: payload.vehicleType,
-      origin: payload.origin,
-      destination: payload.destination,
-      distanceKm: 340,
-      driverId: payload.driverId,
-      driverName: payload.driverName,
-      driverPhone: payload.driverPhone,
-      dispatchPhone: '+91 44 2681 9400',
-      eta: '21:15 IST',
-      status: 'Dispatched' as TripStatus,
-      driverStep: 'Accepted' as DriverTripStep,
-      cargoSummary: 'Industrial Commercial Freight · Sealed Dispatch',
-      consignee: payload.consignee,
-      gstin: payload.gstin,
-      baseFreight: payload.baseFreight,
-      fastagToll: payload.fastagToll,
-      gstType: payload.gstType,
-      gstAmount,
-      totalPayable,
-      advancePaid: Math.round(totalPayable * 0.3),
-      driverBatta: 1100,
-      battaStatus: 'Pending' as const,
-      telemetryNote: `Dispatched from ${payload.origin} Hub · FASTag active`,
-      nextPickup: `${payload.destination} Depot • 09:00 AM`,
-    };
-
-    const nextInvNum = 414 + state.invoices.length;
-    const halfGst = Math.round(gstAmount / 2);
-    const newInvoice = {
-      id: `inv-${Date.now()}`,
-      company_id: state.company.company_id,
-      invoiceNumber: `${state.company.invoice_prefix}${nextInvNum}`,
-      customer: payload.consignee,
-      gstin: payload.gstin,
-      freightPlusToll: subtotal,
-      gstType: payload.gstType,
-      cgst: payload.gstType === 'intra' ? halfGst : 0,
-      sgst: payload.gstType === 'intra' ? gstAmount - halfGst : 0,
-      igst: payload.gstType === 'inter' ? gstAmount : 0,
-      total: totalPayable,
-      status: 'Pending' as const,
-      issuedDate: '18 Dec 2026',
-    };
-
-    setState((prev) => ({
-      ...prev,
-      trips: [newTrip, ...prev.trips],
-      invoices: [newInvoice, ...prev.invoices],
-      selectedBookingId: newTripId,
-    }));
-    setBookingPrefill(null);
-    navigateRoute('/office/bookings/queue');
-    showToast(`Dispatched ${newBookingCode} & generated ${newInvoice.invoiceNumber}`);
+    try {
+      const { trip, invoice } = await createBookingWithInvoiceDb(
+        state.company.company_id,
+        state.company.invoice_prefix,
+        { trips: state.trips.length, invoices: state.invoices.length },
+        payload
+      );
+      setState((prev) => ({
+        ...prev,
+        trips: [trip, ...prev.trips],
+        invoices: [invoice, ...prev.invoices],
+        selectedBookingId: trip.id,
+      }));
+      setBookingPrefill(null);
+      navigateRoute('/office/bookings/queue');
+      showToast(`Dispatched ${trip.bookingCode} & generated ${invoice.invoiceNumber}`);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Failed to create booking.');
+    }
   };
 
-  const handleUpdateTripStatus = (tripId: string, status: TripStatus) => {
-    setState((prev) => ({
-      ...prev,
-      trips: prev.trips.map((t) => (t.id === tripId ? { ...t, status } : t)),
-    }));
-    showToast(`Trip status updated to ${status}`);
+  const handleUpdateTripStatus = async (tripId: string, status: TripStatus) => {
+    try {
+      await updateBookingStatusDb(
+        state.company.company_id,
+        tripId,
+        mapUiTripStatusToDispatchStatus(status)
+      );
+      setState((prev) => ({
+        ...prev,
+        trips: prev.trips.map((t) => (t.id === tripId ? { ...t, status } : t)),
+      }));
+      showToast(`Trip status updated to ${status}`);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Failed to update trip status.');
+    }
   };
 
-  const handleRecordAdvance = (tripId: string, additionalAdvance: number) => {
-    setState((prev) => ({
-      ...prev,
-      trips: prev.trips.map((t) =>
-        t.id === tripId
-          ? {
-              ...t,
-              advancePaid: Math.min(
-                t.totalPayable,
-                t.advancePaid + additionalAdvance
-              ),
-            }
-          : t
-      ),
-    }));
-    showToast('Advance payment recorded');
+  const handleRecordAdvance = async (tripId: string, additionalAdvance: number) => {
+    const target = state.trips.find((t) => t.id === tripId);
+    if (!target) return;
+    const nextAdvance = Math.min(
+      target.totalPayable,
+      target.advancePaid + additionalAdvance
+    );
+    try {
+      await recordBookingAdvanceDb(state.company.company_id, tripId, nextAdvance);
+      setState((prev) => ({
+        ...prev,
+        trips: prev.trips.map((t) =>
+          t.id === tripId ? { ...t, advancePaid: nextAdvance } : t
+        ),
+      }));
+      showToast('Advance payment recorded');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Failed to record advance.');
+    }
   };
 
-  const handleAddVehicle = (payload: {
+  const handleAddVehicle = async (payload: {
     regNumber: string;
     type: string;
     assignedDriver: string;
@@ -629,46 +849,45 @@ export default function App() {
     permitExpiry: string;
     insuranceExpiry: string;
   }) => {
-    setState((prev) => ({
-      ...prev,
-      vehicles: [
-        {
-          id: `veh-${Date.now()}`,
-          company_id: state.company.company_id,
-          regNumber: payload.regNumber,
-          type: payload.type,
-          assignedDriver: payload.assignedDriver,
-          complianceNote: `All docs valid till ${payload.fcExpiry}`,
-          fcExpiry: payload.fcExpiry,
-          permitExpiry: payload.permitExpiry,
-          insuranceExpiry: payload.insuranceExpiry,
-          status: 'Active',
-        },
-        ...prev.vehicles,
-      ],
-    }));
-    showToast(`Registered ${payload.regNumber}`);
+    try {
+      const newVehicle = await createVehicleDb(state.company.company_id, payload);
+      setState((prev) => ({
+        ...prev,
+        vehicles: [newVehicle, ...prev.vehicles],
+      }));
+      showToast(`Registered ${newVehicle.regNumber}`);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Failed to register vehicle.');
+    }
   };
 
-  const handleRenewVehicleDoc = (vehicleId: string) => {
-    setState((prev) => ({
-      ...prev,
-      vehicles: prev.vehicles.map((v) =>
-        v.id === vehicleId
-          ? {
-              ...v,
-              status: 'Active',
-              complianceNote: 'Renewed • All docs valid till Dec 2027',
-              fcExpiry: '2027-12-17',
-              permitExpiry: '2027-12-17',
-            }
-          : v
-      ),
-    }));
-    showToast('Vehicle compliance marked renewed');
+  const handleRenewVehicleDoc = async (vehicleId: string) => {
+    try {
+      const { fcExpiry, permitExpiry } = await renewVehicleDocDb(
+        state.company.company_id,
+        vehicleId
+      );
+      setState((prev) => ({
+        ...prev,
+        vehicles: prev.vehicles.map((v) =>
+          v.id === vehicleId
+            ? {
+                ...v,
+                status: 'Active',
+                complianceNote: `Renewed • Valid till ${fcExpiry}`,
+                fcExpiry,
+                permitExpiry,
+              }
+            : v
+        ),
+      }));
+      showToast('Vehicle compliance marked renewed');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Failed to renew vehicle docs.');
+    }
   };
 
-  const handleAddDriver = (payload: {
+  const handleAddDriver = async (payload: {
     name: string;
     mobile: string;
     email: string;
@@ -679,221 +898,194 @@ export default function App() {
     assignedVehicle: string;
     corridorOrHub: string;
   }) => {
-    const username = generateDriverUsername(
-      payload.assignedVehicle,
-      state.drivers
-    );
-    const tempPassword = generateTempPassword(8);
-    const driverId = `drv-${Date.now()}`;
-
-    const newDriver: Driver = {
-      ...payload,
-      id: driverId,
-      company_id: state.company.company_id,
-      role: 'driver',
-      complianceStatus: 'HMV Valid',
-      username,
-      tempPassword,
-      accountStatus: 'Active',
-    };
-
-    setState((prev) => ({
-      ...prev,
-      drivers: [newDriver, ...prev.drivers],
-      attendance: [
-        {
-          id: `att-${Date.now()}`,
-          company_id: prev.company.company_id,
-          driverId,
-          driverName: newDriver.name,
-          checkIn: '—',
-          checkOut: '—',
-          shift: 'Morning Shift',
-          status: 'Present',
-        },
-        ...prev.attendance,
-      ],
-    }));
-
-    setBottomSheet({
-      type: 'driver-credentials',
-      credentials: {
-        driverId,
-        driverName: newDriver.name,
-        mobile: newDriver.mobile,
-        assignedVehicle: newDriver.assignedVehicle,
-        username,
-        tempPassword,
-        companyName: state.company.name,
-      },
-    });
+    try {
+      const { driver, credentials } = await createDriverViaAdminApi(payload);
+      setState((prev) => ({
+        ...prev,
+        drivers: [driver, ...prev.drivers],
+      }));
+      setBottomSheet({
+        type: 'driver-credentials',
+        credentials,
+      });
+      showToast(`Created driver account ${driver.username}`);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Failed to create driver.');
+    }
   };
 
-  const handleResetDriverPassword = (driverId: string) => {
+  const handleResetDriverPassword = async (driverId: string) => {
+    try {
+      const credentials = await resetDriverPasswordViaAdminApi(driverId);
+      setBottomSheet({
+        type: 'driver-credentials',
+        credentials,
+      });
+      showToast(`Password reset for ${credentials.username}`);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Failed to reset password.');
+    }
+  };
+
+  const handleToggleDriverAccountStatus = async (driverId: string) => {
     const target = state.drivers.find((d) => d.id === driverId);
     if (!target) return;
-    const nextPassword = generateTempPassword(8);
-    setState((prev) => ({
-      ...prev,
-      drivers: prev.drivers.map((d) =>
-        d.id === driverId ? { ...d, tempPassword: nextPassword } : d
-      ),
-    }));
-    setBottomSheet({
-      type: 'driver-credentials',
-      credentials: {
-        driverId: target.id,
-        driverName: target.name,
-        mobile: target.mobile,
-        assignedVehicle: target.assignedVehicle,
-        username: target.username,
-        tempPassword: nextPassword,
-        companyName: state.company.name,
-        isReset: true,
-      },
-    });
+    try {
+      const nextStatus = await toggleDriverStatusViaAdminApi(driverId);
+      setState((prev) => ({
+        ...prev,
+        drivers: prev.drivers.map((d) =>
+          d.id === driverId ? { ...d, accountStatus: nextStatus } : d
+        ),
+      }));
+      showToast(
+        nextStatus === 'Blocked'
+          ? `Suspended login for ${target.name} (${target.username})`
+          : `Activated login for ${target.name}`
+      );
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Failed to update driver status.');
+    }
   };
 
-  const handleToggleDriverAccountStatus = (driverId: string) => {
-    const target = state.drivers.find((d) => d.id === driverId);
-    if (!target) return;
-    const nextStatus = target.accountStatus === 'Active' ? 'Blocked' : 'Active';
-    setState((prev) => ({
-      ...prev,
-      drivers: prev.drivers.map((d) =>
-        d.id === driverId ? { ...d, accountStatus: nextStatus } : d
-      ),
-    }));
-    showToast(
-      nextStatus === 'Blocked'
-        ? `Suspended login for ${target.name} (${target.username})`
-        : `Activated login for ${target.name}`
-    );
-  };
-
-  const handleUpdateAttendanceStatus = (
+  const handleUpdateAttendanceStatus = async (
     recordId: string,
     status: AttendanceStatus
   ) => {
-    setState((prev) => ({
-      ...prev,
-      attendance: prev.attendance.map((rec) =>
-        rec.id === recordId
-          ? {
-              ...rec,
-              status,
-              checkIn:
-                status === 'Present' || status === 'On Trip'
-                  ? rec.checkIn === '—'
-                    ? '06:05 AM'
-                    : rec.checkIn
-                  : '—',
-            }
-          : rec
-      ),
-    }));
+    const rec = state.attendance.find((a) => a.id === recordId);
+    if (!rec) return;
+    try {
+      const saved = await upsertDriverAttendanceDb(
+        state.company.company_id,
+        rec.driverId,
+        status
+      );
+      setState((prev) => ({
+        ...prev,
+        attendance: prev.attendance.map((item) =>
+          item.id === recordId
+            ? { ...saved, driverName: item.driverName }
+            : item
+        ),
+      }));
+      showToast(`Updated ${rec.driverName} to ${status}`);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Failed to update attendance.');
+    }
   };
 
-  const handleAddFuelLog = (payload: {
+  const handleAddFuelLog = async (payload: {
     vehicleReg: string;
     liters: number;
     fuelCost: number;
     distanceCovered: number;
   }) => {
-    const efficiency = Number(
-      (payload.distanceCovered / Math.max(1, payload.liters)).toFixed(2)
-    );
-    setState((prev) => ({
-      ...prev,
-      fuelLogs: [
+    const fallbackDriverId = state.drivers[0]?.id;
+    if (!fallbackDriverId) {
+      showToast('Add a driver before logging diesel fills.');
+      return;
+    }
+    try {
+      const saved = await insertFuelLogDb(
+        state.company.company_id,
+        state.company.min_mileage_km_l,
         {
-          id: `fuel-${Date.now()}`,
-          company_id: prev.company.company_id,
+          driverId: fallbackDriverId,
           vehicleReg: payload.vehicleReg,
           liters: payload.liters,
           fuelCost: payload.fuelCost,
           distanceCovered: payload.distanceCovered,
-          efficiencyKmPerL: efficiency,
-          loggedAt: 'Just now · Highway Fuel Bunk',
-        },
-        ...prev.fuelLogs,
-      ],
-    }));
-    showToast(`Logged ${payload.liters}L diesel (${efficiency.toFixed(2)} km/L)`);
+        }
+      );
+      setState((prev) => ({
+        ...prev,
+        fuelLogs: [saved, ...prev.fuelLogs],
+      }));
+      showToast(`Logged ${saved.liters}L diesel (${saved.efficiencyKmPerL.toFixed(2)} km/L)`);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Failed to save fuel log.');
+    }
   };
 
-  const handleUpdateOdometer = (payload: {
+  const handleUpdateOdometer = async (payload: {
     vehicleReg: string;
     endKm: number;
     markCompleted: boolean;
   }) => {
-    setState((prev) => {
-      const exists = prev.dutyLogs.some(
-        (d) => d.vehicleReg === payload.vehicleReg
-      );
-      const updatedDuty = exists
-        ? prev.dutyLogs.map((d) =>
-            d.vehicleReg === payload.vehicleReg
-              ? {
-                  ...d,
-                  endKm: Math.max(d.startKm, payload.endKm),
-                  loggedAt: 'Just now',
-                  status: payload.markCompleted
-                    ? ('Completed' as const)
-                    : d.status,
-                }
-              : d
-          )
-        : [
-            {
-              id: `duty-${Date.now()}`,
-              company_id: prev.company.company_id,
-              vehicleReg: payload.vehicleReg,
-              startKm: Math.max(0, payload.endKm - 120),
-              endKm: payload.endKm,
-              loggedAt: 'Just now',
-              status: payload.markCompleted
-                ? ('Completed' as const)
-                : ('On Duty' as const),
-            },
-            ...prev.dutyLogs,
-          ];
-      return { ...prev, dutyLogs: updatedDuty };
-    });
-    showToast(`Odometer updated for ${payload.vehicleReg}`);
+    const existing = state.dutyLogs.find((d) => d.vehicleReg === payload.vehicleReg);
+    const driverId = existing?.driverId || state.drivers[0]?.id;
+    if (!driverId) {
+      showToast('Add a driver before logging odometer updates.');
+      return;
+    }
+    try {
+      const saved = await insertDutyLogDb(state.company.company_id, {
+        driverId,
+        vehicleReg: payload.vehicleReg,
+        startKm: existing?.startKm ?? Math.max(0, payload.endKm - 120),
+        endKm: payload.endKm,
+        markCompleted: payload.markCompleted,
+      });
+      setState((prev) => ({
+        ...prev,
+        dutyLogs: [saved, ...prev.dutyLogs],
+      }));
+      showToast(`Odometer updated for ${payload.vehicleReg}`);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Failed to update odometer.');
+    }
   };
 
-  const handleMarkInvoicePaid = (invoiceId: string) => {
-    setState((prev) => ({
-      ...prev,
-      invoices: prev.invoices.map((inv) =>
-        inv.id === invoiceId ? { ...inv, status: 'Paid' } : inv
-      ),
-    }));
-    showToast('Invoice marked as Paid');
+  const handleMarkInvoicePaid = async (invoiceId: string) => {
+    try {
+      await markInvoicePaidDb(state.company.company_id, invoiceId);
+      setState((prev) => ({
+        ...prev,
+        invoices: prev.invoices.map((inv) =>
+          inv.id === invoiceId ? { ...inv, status: 'Paid' } : inv
+        ),
+      }));
+      showToast('Invoice marked as Paid');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Failed to mark invoice paid.');
+    }
   };
 
-  const handleToggleIntegration = (id: string) => {
-    setState((prev) => ({
-      ...prev,
-      integrations: prev.integrations.map((item) =>
-        item.id === id
-          ? {
-              ...item,
-              enabled: !item.enabled,
-              lastSynced: !item.enabled ? 'Just now' : 'Paused',
-            }
-          : item
-      ),
-    }));
+  const handleToggleIntegration = async (id: string) => {
+    const target = state.integrations.find((item) => item.id === id);
+    if (!target) return;
+    const nextEnabled = !target.enabled;
+    try {
+      await toggleIntegrationDb(state.company.company_id, target.name, nextEnabled);
+      setState((prev) => ({
+        ...prev,
+        integrations: prev.integrations.map((item) =>
+          item.id === id
+            ? {
+                ...item,
+                enabled: nextEnabled,
+                lastSynced: nextEnabled ? 'Connected' : 'Paused',
+              }
+            : item
+        ),
+      }));
+      showToast(`${target.name} ${nextEnabled ? 'enabled' : 'paused'}`);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Failed to toggle integration.');
+    }
   };
 
-  const handleSaveCompanySettings = (updated: CompanyWorkspace) => {
-    setState((prev) => ({
-      ...prev,
-      company: updated,
-    }));
-    showToast('Company workspace settings saved');
+  const handleSaveCompanySettings = async (updated: CompanyWorkspace) => {
+    try {
+      await updateCompanySettingsDb(updated);
+      setState((prev) => ({
+        ...prev,
+        company: updated,
+      }));
+      showToast('Company workspace settings saved');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Failed to save company settings.');
+    }
   };
 
   const handleExportAccountingCsv = () => {
@@ -941,103 +1133,99 @@ export default function App() {
 
   // ==================== DRIVER PORTAL MUTATIONS ====================
 
-  const handleDriverPunchAttendance = (driverId: string, action: 'in' | 'out') => {
+  const handleDriverPunchAttendance = async (driverId: string, action: 'in' | 'out') => {
     const nowTime = new Date().toLocaleTimeString('en-IN', {
       hour: '2-digit',
       minute: '2-digit',
       hour12: true,
     });
     const driverObj = state.drivers.find((d) => d.id === driverId);
+    try {
+      const saved = await upsertDriverAttendanceDb(
+        state.company.company_id,
+        driverId,
+        'Present',
+        action
+      );
+      setState((prev) => {
+        const exists = prev.attendance.some((a) => a.driverId === driverId);
+        const updated = exists
+          ? prev.attendance.map((a) =>
+              a.driverId === driverId
+                ? { ...saved, driverName: driverObj?.name || a.driverName }
+                : a
+            )
+          : [
+              { ...saved, driverName: driverObj?.name || currentUser?.name || 'Driver' },
+              ...prev.attendance,
+            ];
+        return { ...prev, attendance: updated };
+      });
 
-    setState((prev) => {
-      const exists = prev.attendance.some((a) => a.driverId === driverId);
-      const updated = exists
-        ? prev.attendance.map((a) =>
-            a.driverId === driverId
-              ? action === 'in'
-                ? {
-                    ...a,
-                    checkIn: nowTime,
-                    checkOut: '—',
-                    status: 'Present' as const,
-                  }
-                : {
-                    ...a,
-                    checkOut: nowTime,
-                    status: 'Present' as const,
-                  }
-              : a
-          )
-        : [
-            {
-              id: `att-${Date.now()}`,
-              company_id: prev.company.company_id,
-              driverId,
-              driverName: driverObj?.name || 'Driver',
-              checkIn: action === 'in' ? nowTime : '—',
-              checkOut: action === 'out' ? nowTime : '—',
-              shift: 'Morning Shift',
-              status: 'Present' as const,
-            },
-            ...prev.attendance,
-          ];
-      return { ...prev, attendance: updated };
-    });
-
-    showToast(
-      action === 'in'
-        ? `Checked in at ${nowTime} (Synced to Office)`
-        : `Checked out at ${nowTime} (Synced to Office)`
-    );
+      showToast(
+        action === 'in'
+          ? `Checked in at ${nowTime} (Synced to Office)`
+          : `Checked out at ${nowTime} (Synced to Office)`
+      );
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Failed to punch attendance.');
+    }
   };
 
-  const handleDriverAdvanceTripStep = (tripId: string, nextStep: DriverTripStep) => {
+  const handleDriverAdvanceTripStep = async (tripId: string, nextStep: DriverTripStep) => {
     const mappedOfficeStatus = mapDriverStepToOfficeStatus(nextStep);
-    setState((prev) => ({
-      ...prev,
-      trips: prev.trips.map((t) =>
-        t.id === tripId
-          ? {
-              ...t,
-              driverStep: nextStep,
-              status: mappedOfficeStatus,
-              telemetryNote: `Driver updated step to ${nextStep}`,
-            }
-          : t
-      ),
-    }));
-    showToast(`Trip updated to ${nextStep}`);
+    try {
+      await updateBookingStatusDb(
+        state.company.company_id,
+        tripId,
+        mapUiStepToDispatchStatus(nextStep)
+      );
+      setState((prev) => ({
+        ...prev,
+        trips: prev.trips.map((t) =>
+          t.id === tripId
+            ? {
+                ...t,
+                driverStep: nextStep,
+                status: mappedOfficeStatus,
+                telemetryNote: `Driver updated step to ${nextStep}`,
+              }
+            : t
+        ),
+      }));
+      showToast(`Trip updated to ${nextStep}`);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Failed to update trip status.');
+    }
   };
 
-  const handleDriverSubmitOdometer = (payload: {
+  const handleDriverSubmitOdometer = async (payload: {
     driverId: string;
     vehicleReg: string;
     startKm: number;
     endKm: number;
     photoDataUrl?: string;
   }) => {
-    const validEnd = Math.max(payload.startKm, payload.endKm);
-    setState((prev) => ({
-      ...prev,
-      dutyLogs: [
-        {
-          id: `duty-${Date.now()}`,
-          company_id: prev.company.company_id,
-          driverId: payload.driverId,
-          vehicleReg: payload.vehicleReg,
-          startKm: payload.startKm,
-          endKm: validEnd,
-          photoDataUrl: payload.photoDataUrl,
-          loggedAt: 'Driver Portal · Just now',
-          status: 'On Duty',
-        },
-        ...prev.dutyLogs,
-      ],
-    }));
-    showToast(`Odometer synced (${(validEnd - payload.startKm).toLocaleString('en-IN')} km)`);
+    try {
+      const saved = await insertDutyLogDb(state.company.company_id, {
+        driverId: payload.driverId,
+        vehicleReg: payload.vehicleReg,
+        startKm: payload.startKm,
+        endKm: payload.endKm,
+      });
+      setState((prev) => ({
+        ...prev,
+        dutyLogs: [{ ...saved, photoDataUrl: payload.photoDataUrl }, ...prev.dutyLogs],
+      }));
+      showToast(
+        `Odometer synced (${(saved.endKm - saved.startKm).toLocaleString('en-IN')} km)`
+      );
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Failed to submit odometer log.');
+    }
   };
 
-  const handleDriverSubmitFuel = (payload: {
+  const handleDriverSubmitFuel = async (payload: {
     driverId: string;
     vehicleReg: string;
     liters: number;
@@ -1052,34 +1240,43 @@ export default function App() {
     const estDistance = latestVehicleDuty
       ? Math.max(120, Math.abs(payload.odometerKm - latestVehicleDuty.startKm))
       : 380;
-    const efficiency = Number((estDistance / Math.max(1, payload.liters)).toFixed(2));
 
-    setState((prev) => ({
-      ...prev,
-      fuelLogs: [
+    try {
+      const saved = await insertFuelLogDb(
+        state.company.company_id,
+        state.company.min_mileage_km_l,
         {
-          id: `fuel-${Date.now()}`,
-          company_id: prev.company.company_id,
           driverId: payload.driverId,
           vehicleReg: payload.vehicleReg,
           liters: payload.liters,
           fuelCost: payload.fuelCost,
+          distanceCovered: estDistance,
           odometerKm: payload.odometerKm,
           stationName: payload.stationName,
           receiptPhotoUrl: payload.receiptPhotoUrl,
-          distanceCovered: estDistance,
-          efficiencyKmPerL: efficiency,
-          loggedAt: `Just now · ${payload.stationName}`,
-        },
-        ...prev.fuelLogs,
-      ],
-    }));
-    showToast(`Fuel entry saved (${payload.liters}L)`);
+        }
+      );
+      setState((prev) => ({
+        ...prev,
+        fuelLogs: [saved, ...prev.fuelLogs],
+      }));
+      showToast(`Fuel entry saved (${saved.liters}L · ${saved.efficiencyKmPerL.toFixed(2)} km/L)`);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Failed to save fuel log.');
+    }
   };
 
   // ==================== RENDER BY ROUTE AREA ====================
 
-  if (parsed.area === 'landing') {
+  if (!authReady || parsed.area === 'auth-callback') {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-light-background dark:bg-dark-background text-light-on-surface dark:text-dark-on-surface font-body text-body-md">
+        Completing secure authentication...
+      </div>
+    );
+  }
+
+  if (parsed.area === 'landing' && authContext.status === 'unauthenticated') {
     return (
       <>
         <LandingPageView
@@ -1103,12 +1300,17 @@ export default function App() {
   }
 
   if (parsed.area === 'signup') {
+    const prefillGoogleUser =
+      authContext.status === 'unassigned'
+        ? { email: authContext.email, fullName: authContext.fullName }
+        : null;
     return (
       <>
         <SignupView
           isDark={isDark}
           onToggleTheme={handleToggleTheme}
           onNavigateRoute={navigateRoute}
+          prefillGoogleUser={prefillGoogleUser}
           onSignupSubmit={handleSignupSubmit}
         />
         {toastMessage && (
@@ -1125,14 +1327,89 @@ export default function App() {
   }
 
   if (parsed.area === 'login') {
+    const cleanLogin =
+      pathname.split('?')[0].split('#')[0].replace(/\/+$/, '') || '/login';
+    const searchParams =
+      typeof window !== 'undefined'
+        ? new URLSearchParams(window.location.search)
+        : null;
+    const urlError = searchParams?.get('error') || null;
+    const urlEmail = searchParams?.get('email') || '';
+    const initialError =
+      urlError === 'unassigned'
+        ? `Your email${urlEmail ? ` (${urlEmail})` : ''} is not registered yet. Agency Owners can click "Create a workspace" below to register, or ask your Agency Admin to add your account.`
+        : urlError === 'suspended'
+          ? 'Your agency workspace is currently suspended by AarGa Hub. Contact support@aarga.org.'
+          : null;
+
     return (
       <>
         <LoginGatewayView
           state={state}
+          driverOnly={cleanLogin === '/driver/login'}
+          initialError={initialError}
+          showRegisterCta={urlError === 'unassigned'}
           isDark={isDark}
           onToggleTheme={handleToggleTheme}
           onNavigateRoute={navigateRoute}
           onLoginSuccess={handleLoginSuccess}
+        />
+        {toastMessage && (
+          <div
+            role="status"
+            aria-live="polite"
+            className="fixed bottom-6 right-6 z-50 px-gutter-lg py-gutter-sm rounded-md bg-light-inverse-surface dark:bg-dark-inverse-surface text-light-inverse-on-surface dark:text-dark-inverse-on-surface font-label text-label-md shadow-lg"
+          >
+            {toastMessage}
+          </div>
+        )}
+      </>
+    );
+  }
+
+  if (parsed.area === 'pending-approval' && authContext.status === 'pending_approval') {
+    return (
+      <>
+        <PendingApprovalView
+          request={authContext.request}
+          isDark={isDark}
+          onToggleTheme={handleToggleTheme}
+          onRefreshStatus={async () => {
+            const ctx = await refreshAuthContext();
+            if (ctx.status === 'workspace_member') {
+              navigateRoute('/office/dashboard', true);
+              showToast('Your agency has been approved!');
+            } else {
+              showToast('Still under verification');
+            }
+          }}
+          onLogout={handleLogout}
+        />
+        {toastMessage && (
+          <div
+            role="status"
+            aria-live="polite"
+            className="fixed bottom-6 right-6 z-50 px-gutter-lg py-gutter-sm rounded-md bg-light-inverse-surface dark:bg-dark-inverse-surface text-light-inverse-on-surface dark:text-dark-inverse-on-surface font-label text-label-md shadow-lg"
+          >
+            {toastMessage}
+          </div>
+        )}
+      </>
+    );
+  }
+
+  if (parsed.area === 'super-admin' && authContext.status === 'platform_admin') {
+    return (
+      <>
+        <SuperAdminView
+          route={parsed.superAdminRoute || '/super-admin/dashboard'}
+          tenantDetailId={parsed.superAdminTenantId}
+          currentUser={authContext.user}
+          isDark={isDark}
+          onToggleTheme={handleToggleTheme}
+          onNavigateSuperAdmin={(path) => navigateRoute(path)}
+          onLogout={handleLogout}
+          onShowToast={showToast}
         />
         {toastMessage && (
           <div
@@ -1152,10 +1429,28 @@ export default function App() {
   }
 
   if (parsed.area === 'driver' && currentUser.role === 'driver') {
-    const loggedDriver =
+    const loggedDriver: Driver =
       state.drivers.find(
         (d) => d.id === currentUser.driver_id || d.id === currentUser.id
-      ) || state.drivers[0];
+      ) ||
+      state.drivers[0] || {
+        id: currentUser.driver_id || currentUser.id,
+        company_id: currentUser.company_id,
+        role: 'driver',
+        name: currentUser.name,
+        mobile: currentUser.phone,
+        email: currentUser.email,
+        licenseNumber: '—',
+        licenseExpiry: '',
+        bankDetails: '—',
+        salaryPackage: '—',
+        assignedVehicle: 'Unassigned',
+        corridorOrHub: state.company.hub_city,
+        complianceStatus: 'HMV Valid',
+        username: currentUser.username,
+        tempPassword: '',
+        accountStatus: 'Active',
+      };
 
     const driverAttendance = state.attendance.find(
       (a) => a.driverId === loggedDriver.id || a.driverName === loggedDriver.name
@@ -1334,6 +1629,7 @@ export default function App() {
               <ReportsAnalyticsView
                 invoices={state.invoices}
                 fuelLogs={state.fuelLogs}
+                trips={state.trips}
               />
             )}
 

@@ -1,88 +1,166 @@
-import React, { useState } from 'react';
-import { initiateGoogleAuth } from '../../services/fleetService';
+import React, { useEffect, useState } from 'react';
+import { initiateGoogleOAuth } from '../../services/supabaseFleetService';
 import { AuthSplitLayout } from '../AuthSplitLayout';
 
 interface SignupViewProps {
   isDark: boolean;
   onToggleTheme: () => void;
   onNavigateRoute: (path: string) => void;
+  prefillGoogleUser?: { email: string; fullName: string } | null;
   onSignupSubmit: (payload: {
-    companyName: string;
+    legalName: string;
+    tradeName: string;
     ownerName: string;
-    contact: string;
-    password: string;
+    email: string;
+    phone: string;
+    city: string;
+    stateName: string;
     gstin: string;
-  }) => void;
+    fleetSize: number;
+    password: string;
+  }) => Promise<void>;
 }
+
+const SIGNUP_DRAFT_KEY = 'aarfleet_signup_draft_v1';
 
 export const SignupView: React.FC<SignupViewProps> = ({
   isDark,
   onToggleTheme,
   onNavigateRoute,
+  prefillGoogleUser,
   onSignupSubmit,
 }) => {
-  const [companyName, setCompanyName] = useState('');
-  const [ownerName, setOwnerName] = useState('');
-  const [contact, setContact] = useState('');
-  const [password, setPassword] = useState('');
+  const [legalName, setLegalName] = useState('');
+  const [tradeName, setTradeName] = useState('');
+  const [ownerName, setOwnerName] = useState(prefillGoogleUser?.fullName || '');
+  const [email, setEmail] = useState(prefillGoogleUser?.email || '');
+  const [phone, setPhone] = useState('');
+  const [city, setCity] = useState('');
+  const [stateName, setStateName] = useState('Tamil Nadu');
   const [gstin, setGstin] = useState('');
+  const [fleetSize, setFleetSize] = useState('5');
+  const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
-  const [infoNotice, setInfoNotice] = useState<string | null>(null);
+  const [isSubmitting, setIsSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
-  const handleSubmit = (e: React.FormEvent) => {
+  useEffect(() => {
+    try {
+      const raw = sessionStorage.getItem(SIGNUP_DRAFT_KEY);
+      if (raw) {
+        const draft = JSON.parse(raw);
+        if (draft.legalName) setLegalName(draft.legalName);
+        if (draft.tradeName) setTradeName(draft.tradeName);
+        if (draft.ownerName && !prefillGoogleUser?.fullName) setOwnerName(draft.ownerName);
+        if (draft.phone) setPhone(draft.phone);
+        if (draft.city) setCity(draft.city);
+        if (draft.stateName) setStateName(draft.stateName);
+        if (draft.gstin) setGstin(draft.gstin);
+        if (draft.fleetSize) setFleetSize(draft.fleetSize);
+        sessionStorage.removeItem(SIGNUP_DRAFT_KEY);
+      }
+    } catch {
+      // Ignore storage errors
+    }
+  }, []);
+
+  useEffect(() => {
+    if (prefillGoogleUser?.email) setEmail(prefillGoogleUser.email);
+    if (prefillGoogleUser?.fullName) setOwnerName(prefillGoogleUser.fullName);
+  }, [prefillGoogleUser]);
+
+  const isGoogleLinked = Boolean(prefillGoogleUser?.email);
+
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMsg(null);
-    setInfoNotice(null);
-    if (!companyName.trim() || !ownerName.trim() || !contact.trim()) {
+
+    if (!legalName.trim() || !ownerName.trim() || !email.trim() || !phone.trim() || !city.trim()) {
       setErrorMsg(
-        'Please complete company name, owner full name, and email or phone.'
+        'Please complete agency legal name, owner name, work email, phone, and city.'
       );
       return;
     }
-    if (password.length < 6) {
+
+    if (!isGoogleLinked && password.length < 6) {
       setErrorMsg('Password must be at least 6 characters.');
       return;
     }
-    onSignupSubmit({
-      companyName: companyName.trim(),
-      ownerName: ownerName.trim(),
-      contact: contact.trim(),
-      password,
-      gstin: gstin.trim().toUpperCase(),
-    });
+
+    setIsSubmitting(true);
+    try {
+      await onSignupSubmit({
+        legalName: legalName.trim(),
+        tradeName: tradeName.trim() || legalName.trim(),
+        ownerName: ownerName.trim(),
+        email: email.trim().toLowerCase(),
+        phone: phone.trim(),
+        city: city.trim(),
+        stateName: stateName.trim() || 'Tamil Nadu',
+        gstin: gstin.trim().toUpperCase(),
+        fleetSize: Math.max(1, Number(fleetSize) || 1),
+        password,
+      });
+    } catch (err) {
+      setErrorMsg(
+        err instanceof Error ? err.message : 'Unable to submit onboarding application.'
+      );
+    } finally {
+      setIsSubmitting(false);
+    }
   };
 
-  const handleGoogleContinue = () => {
+  const handleGoogleContinue = async () => {
     setErrorMsg(null);
-    const res = initiateGoogleAuth();
-    if (!res.ok && res.notice) {
-      setInfoNotice(res.notice);
+    try {
+      sessionStorage.setItem(
+        SIGNUP_DRAFT_KEY,
+        JSON.stringify({
+          legalName,
+          tradeName,
+          ownerName,
+          phone,
+          city,
+          stateName,
+          gstin,
+          fleetSize,
+        })
+      );
+    } catch {
+      // Ignore storage errors
+    }
+    try {
+      await initiateGoogleOAuth('signup');
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Google OAuth failed.');
     }
   };
 
   return (
     <AuthSplitLayout
-      quote="Within ten minutes of creating our workspace, our vehicles were listed and every driver had a DRV login ready to share on WhatsApp."
+      quote="AarGa Hub verified our fleet within minutes — our dispatchers and drivers were live with zero paper trip sheets."
       attribution="Senthil Kumar M. · Managing Partner, Kaveri Corridor Carriers"
       highlights={[
+        'Agency Owner verification gate before workspace provisioning',
         'Dedicated company workspace ID with custom GST invoice prefix',
-        'Auto-calculated 12% CGST, SGST, and IGST corridor billing',
-        'Instant driver credential generation and mobile trip tracking',
+        'Staff & Driver accounts are provisioned securely by your Owner/Admin',
       ]}
       isDark={isDark}
       onToggleTheme={onToggleTheme}
       onNavigateRoute={onNavigateRoute}
-      footerSecurityText="Protected by AarFleet Multi-Tenant Workspace Isolation"
-      maxWidthClass="max-w-[460px]"
+      footerSecurityText="Owner-Only Agency Onboarding · Verified by AarGa Hub"
+      maxWidthClass="max-w-[500px]"
     >
       <div className="flex flex-col gap-4">
         <div>
-          <h1 className="font-headline text-[26px] leading-[32px] font-bold tracking-tight text-light-on-surface dark:text-dark-on-surface">
-            Create your workspace
+          <span className="inline-flex items-center px-2.5 py-0.5 rounded-full bg-light-surface-container dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant font-label text-label-sm text-light-on-surface-variant dark:text-dark-on-surface-variant mb-2">
+            Agency Owners Only · Staff &amp; Drivers use Login
+          </span>
+          <h1 className="font-headline text-[24px] leading-[30px] font-bold tracking-tight text-light-on-surface dark:text-dark-on-surface">
+            Register your Transport Agency
           </h1>
-          <p className="font-body text-body-md text-light-on-surface-variant dark:text-dark-on-surface-variant mt-0.5">
-            Provision your transport company portal and enter Office Command.
+          <p className="font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant mt-0.5">
+            Submit your agency details for AarGa Hub verification.
           </p>
         </div>
 
@@ -98,31 +176,65 @@ export const SignupView: React.FC<SignupViewProps> = ({
           </div>
         )}
 
-        {infoNotice && (
-          <div
-            role="status"
-            className="px-3 py-2 rounded-md border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-low dark:bg-dark-surface-container font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant"
-          >
-            {infoNotice}
+        {!isGoogleLinked && (
+          <>
+            <button
+              type="button"
+              onClick={handleGoogleContinue}
+              className="w-full h-10 rounded-md border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-low dark:bg-dark-surface-container hover:bg-light-surface-container dark:hover:bg-dark-surface-container-high font-label text-label-lg text-light-on-surface dark:text-dark-on-surface flex items-center justify-center gap-2.5 transition-colors whitespace-nowrap"
+            >
+              <span>Continue with Google (Fastest)</span>
+            </button>
+
+            <div className="flex items-center gap-3">
+              <div className="flex-1 h-px bg-light-outline-variant dark:bg-dark-outline-variant" />
+              <span className="font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                or register with email &amp; password
+              </span>
+              <div className="flex-1 h-px bg-light-outline-variant dark:bg-dark-outline-variant" />
+            </div>
+          </>
+        )}
+
+        {isGoogleLinked && (
+          <div className="px-3 py-2 rounded-md bg-light-success-container dark:bg-dark-success-container text-light-on-success-container dark:text-dark-on-success-container font-body text-body-sm">
+            Google account linked ({email}). Complete your agency details below and submit.
           </div>
         )}
 
         <form onSubmit={handleSubmit} className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-          <div className="sm:col-span-2">
+          <div>
             <label
-              htmlFor="signup-company"
+              htmlFor="signup-legal"
               className="block font-label text-label-md text-light-on-surface dark:text-dark-on-surface mb-1"
             >
-              Company Name
+              Agency Legal Name *
             </label>
             <input
-              id="signup-company"
+              id="signup-legal"
               type="text"
               required
-              placeholder="e.g. Kaveri Freight Carriers Pvt. Ltd."
-              value={companyName}
-              onChange={(e) => setCompanyName(e.target.value)}
-              className="w-full h-10 rounded-md border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-low dark:bg-dark-surface-container px-3 font-body text-body-md text-light-on-surface dark:text-dark-on-surface placeholder:text-light-outline dark:placeholder:text-dark-outline focus:border-light-primary dark:focus:border-dark-primary transition-colors"
+              placeholder="Kaveri Freight Carriers Pvt. Ltd."
+              value={legalName}
+              onChange={(e) => setLegalName(e.target.value)}
+              className="w-full h-10 rounded-md border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-low dark:bg-dark-surface-container px-3 font-body text-body-sm"
+            />
+          </div>
+
+          <div>
+            <label
+              htmlFor="signup-trade"
+              className="block font-label text-label-md text-light-on-surface dark:text-dark-on-surface mb-1"
+            >
+              Trade Name
+            </label>
+            <input
+              id="signup-trade"
+              type="text"
+              placeholder="Kaveri Logistics"
+              value={tradeName}
+              onChange={(e) => setTradeName(e.target.value)}
+              className="w-full h-10 rounded-md border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-low dark:bg-dark-surface-container px-3 font-body text-body-sm"
             />
           </div>
 
@@ -131,7 +243,7 @@ export const SignupView: React.FC<SignupViewProps> = ({
               htmlFor="signup-owner"
               className="block font-label text-label-md text-light-on-surface dark:text-dark-on-surface mb-1"
             >
-              Owner Full Name
+              Owner Full Name *
             </label>
             <input
               id="signup-owner"
@@ -140,54 +252,111 @@ export const SignupView: React.FC<SignupViewProps> = ({
               placeholder="Senthil Kumar M."
               value={ownerName}
               onChange={(e) => setOwnerName(e.target.value)}
-              className="w-full h-10 rounded-md border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-low dark:bg-dark-surface-container px-3 font-body text-body-md text-light-on-surface dark:text-dark-on-surface placeholder:text-light-outline dark:placeholder:text-dark-outline focus:border-light-primary dark:focus:border-dark-primary transition-colors"
+              className="w-full h-10 rounded-md border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-low dark:bg-dark-surface-container px-3 font-body text-body-sm"
             />
           </div>
 
           <div>
             <label
-              htmlFor="signup-contact"
+              htmlFor="signup-phone"
               className="block font-label text-label-md text-light-on-surface dark:text-dark-on-surface mb-1"
             >
-              Email or Phone
+              Owner Phone *
             </label>
             <input
-              id="signup-contact"
-              type="text"
+              id="signup-phone"
+              type="tel"
               required
-              placeholder="owner@company.in"
-              value={contact}
-              onChange={(e) => setContact(e.target.value)}
-              className="w-full h-10 rounded-md border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-low dark:bg-dark-surface-container px-3 font-body text-body-md text-light-on-surface dark:text-dark-on-surface placeholder:text-light-outline dark:placeholder:text-dark-outline focus:border-light-primary dark:focus:border-dark-primary transition-colors"
+              placeholder="+91 98400 11220"
+              value={phone}
+              onChange={(e) => setPhone(e.target.value)}
+              className="w-full h-10 rounded-md border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-low dark:bg-dark-surface-container px-3 font-body text-body-sm"
             />
           </div>
 
           <div>
             <label
-              htmlFor="signup-password"
+              htmlFor="signup-email"
               className="block font-label text-label-md text-light-on-surface dark:text-dark-on-surface mb-1"
             >
-              Password
+              Work Email *
             </label>
-            <div className="relative">
-              <input
-                id="signup-password"
-                type={showPassword ? 'text' : 'password'}
-                required
-                minLength={6}
-                placeholder="Min. 6 chars"
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                className="w-full h-10 rounded-md border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-low dark:bg-dark-surface-container px-3 pr-14 font-body text-body-md text-light-on-surface dark:text-dark-on-surface placeholder:text-light-outline dark:placeholder:text-dark-outline focus:border-light-primary dark:focus:border-dark-primary transition-colors"
-              />
-              <button
-                type="button"
-                onClick={() => setShowPassword((prev) => !prev)}
-                className="absolute right-3 top-1/2 -translate-y-1/2 font-label text-label-md text-light-on-surface-variant dark:text-dark-on-surface-variant hover:text-light-on-surface dark:hover:text-dark-on-surface"
+            <input
+              id="signup-email"
+              type="email"
+              required
+              readOnly={isGoogleLinked}
+              placeholder="owner@company.in"
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
+              className="w-full h-10 rounded-md border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-low dark:bg-dark-surface-container px-3 font-body text-body-sm"
+            />
+          </div>
+
+          {!isGoogleLinked && (
+            <div>
+              <label
+                htmlFor="signup-password"
+                className="block font-label text-label-md text-light-on-surface dark:text-dark-on-surface mb-1"
               >
-                {showPassword ? 'Hide' : 'Show'}
-              </button>
+                Password *
+              </label>
+              <div className="relative">
+                <input
+                  id="signup-password"
+                  type={showPassword ? 'text' : 'password'}
+                  required
+                  minLength={6}
+                  placeholder="Min. 6 chars"
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  className="w-full h-10 rounded-md border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-low dark:bg-dark-surface-container px-3 pr-14 font-body text-body-sm"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowPassword((prev) => !prev)}
+                  className="absolute right-3 top-1/2 -translate-y-1/2 font-label text-label-sm text-light-on-surface-variant dark:text-dark-on-surface-variant"
+                >
+                  {showPassword ? 'Hide' : 'Show'}
+                </button>
+              </div>
             </div>
+          )}
+
+          <div>
+            <label
+              htmlFor="signup-city"
+              className="block font-label text-label-md text-light-on-surface dark:text-dark-on-surface mb-1"
+            >
+              Hub City *
+            </label>
+            <input
+              id="signup-city"
+              type="text"
+              required
+              placeholder="Chennai"
+              value={city}
+              onChange={(e) => setCity(e.target.value)}
+              className="w-full h-10 rounded-md border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-low dark:bg-dark-surface-container px-3 font-body text-body-sm"
+            />
+          </div>
+
+          <div>
+            <label
+              htmlFor="signup-state"
+              className="block font-label text-label-md text-light-on-surface dark:text-dark-on-surface mb-1"
+            >
+              State *
+            </label>
+            <input
+              id="signup-state"
+              type="text"
+              required
+              placeholder="Tamil Nadu"
+              value={stateName}
+              onChange={(e) => setStateName(e.target.value)}
+              className="w-full h-10 rounded-md border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-low dark:bg-dark-surface-container px-3 font-body text-body-sm"
+            />
           </div>
 
           <div>
@@ -203,64 +372,46 @@ export const SignupView: React.FC<SignupViewProps> = ({
               placeholder="33AAACA8821K1Z4"
               value={gstin}
               onChange={(e) => setGstin(e.target.value.toUpperCase())}
-              className="w-full h-10 rounded-md border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-low dark:bg-dark-surface-container px-3 font-mono text-mono-sm text-light-on-surface dark:text-dark-on-surface placeholder:text-light-outline dark:placeholder:text-dark-outline focus:border-light-primary dark:focus:border-dark-primary transition-colors"
+              className="w-full h-10 rounded-md border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-low dark:bg-dark-surface-container px-3 font-mono text-mono-sm"
+            />
+          </div>
+
+          <div>
+            <label
+              htmlFor="signup-fleet"
+              className="block font-label text-label-md text-light-on-surface dark:text-dark-on-surface mb-1"
+            >
+              Fleet Size
+            </label>
+            <input
+              id="signup-fleet"
+              type="number"
+              min={1}
+              value={fleetSize}
+              onChange={(e) => setFleetSize(e.target.value)}
+              className="w-full h-10 rounded-md border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-low dark:bg-dark-surface-container px-3 font-body text-body-sm tabular-nums"
             />
           </div>
 
           <div className="sm:col-span-2 pt-1">
             <button
               type="submit"
-              className="w-full h-10 rounded-md bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary font-label text-label-lg hover:opacity-90 transition-opacity whitespace-nowrap"
+              disabled={isSubmitting}
+              className="w-full h-10 rounded-md bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary font-label text-label-lg hover:opacity-90 disabled:opacity-60 transition-opacity whitespace-nowrap"
             >
-              Create Workspace
+              {isSubmitting ? 'Submitting Application...' : 'Submit for Verification'}
             </button>
           </div>
         </form>
 
-        {/* Divider */}
-        <div className="flex items-center gap-3">
-          <div className="flex-1 h-px bg-light-outline-variant dark:bg-dark-outline-variant" />
-          <span className="font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
-            or continue with
-          </span>
-          <div className="flex-1 h-px bg-light-outline-variant dark:bg-dark-outline-variant" />
-        </div>
-
-        {/* Continue with Google */}
-        <button
-          type="button"
-          onClick={handleGoogleContinue}
-          className="w-full h-10 rounded-md border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-low dark:bg-dark-surface-container hover:bg-light-surface-container dark:hover:bg-dark-surface-container-high font-label text-label-lg text-light-on-surface dark:text-dark-on-surface flex items-center justify-center gap-2.5 transition-colors whitespace-nowrap"
-        >
-          <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
-            <path
-              fill="#EA4335"
-              d="M12 5c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 1.77 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.07l3.66 2.84C6.71 7.31 9.14 5 12 5z"
-            />
-            <path
-              fill="#4285F4"
-              d="M23.49 12.27c0-.79-.07-1.54-.19-2.27H12v4.51h6.47c-.29 1.48-1.14 2.73-2.4 3.58l3.7 2.87c2.16-2 3.72-4.94 3.72-8.69z"
-            />
-            <path
-              fill="#FBBC05"
-              d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09L2.18 7.07C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.93l3.66-2.84z"
-            />
-            <path
-              fill="#34A853"
-              d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.7-2.87c-.98.66-2.23 1.06-3.58 1.06-2.86 0-5.29-1.93-6.16-4.53L2.18 16.93C3.99 20.53 7.7 23 12 23z"
-            />
-          </svg>
-          <span>Continue with Google</span>
-        </button>
-
         <p className="text-center font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
-          Already have a workspace?{' '}
+          Already have an account?{' '}
           <button
             type="button"
             onClick={() => onNavigateRoute('/login')}
             className="font-semibold text-light-on-surface dark:text-dark-on-surface underline underline-offset-4 hover:opacity-80"
           >
-            Sign In
+            Sign in
           </button>
         </p>
       </div>

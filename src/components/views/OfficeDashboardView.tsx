@@ -42,33 +42,29 @@ export const OfficeDashboardView: React.FC<OfficeDashboardViewProps> = ({
   onNavigateOffice,
   onOpenExpiryAction,
 }) => {
-  const totalFleetUnits = 43 + vehicles.length;
+  const totalFleetUnits = vehicles.length;
   const groundedUnits = vehicles.filter((v) => v.status === 'Grounded').length;
-  const activeFleetUnits = totalFleetUnits - 5 - groundedUnits;
-  const onlinePct = ((activeFleetUnits / totalFleetUnits) * 100).toFixed(1);
+  const activeFleetUnits = Math.max(0, totalFleetUnits - groundedUnits);
+  const onlinePct =
+    totalFleetUnits > 0
+      ? ((activeFleetUnits / totalFleetUnits) * 100).toFixed(1)
+      : '0.0';
 
-  const ongoingTripsCount =
-    13 + trips.filter((t) => t.status !== 'Delivered').length + 1;
-  const delayedCount =
-    2 +
-    trips.filter((t) => t.status === 'Toll Delay' || t.status === 'Breakdown')
-      .length -
-    1;
+  const ongoingTripsCount = trips.filter((t) => t.status !== 'Delivered').length;
+  const delayedCount = trips.filter(
+    (t) => t.status === 'Toll Delay' || t.status === 'Breakdown'
+  ).length;
 
-  const openLeads = 20 + leads.length;
-  const quotedLeads = 5 + leads.filter((l) => l.stage === 'Quoted').length;
-  const pipelineAmount =
-    513300 + leads.reduce((sum, l) => sum + l.estimatedValue, 0);
+  const openLeads = leads.filter((l) => l.stage !== 'Converted').length;
+  const quotedLeads = leads.filter((l) => l.stage === 'Quoted').length;
+  const pipelineAmount = leads.reduce((sum, l) => sum + l.estimatedValue, 0);
 
-  const addedInvoicesTotal = invoices
-    .slice(3)
-    .reduce((sum, inv) => sum + inv.total, 0);
-  const addedGstTotal = invoices
-    .slice(3)
-    .reduce((sum, inv) => sum + inv.cgst + inv.sgst + inv.igst, 0);
-  const monthlyFreightTotal = 1845200 + addedInvoicesTotal;
-  const monthlyGstTotal = 281471 + addedGstTotal;
-  const monthlyBillsCount = 91 + invoices.length;
+  const monthlyFreightTotal = invoices.reduce((sum, inv) => sum + inv.total, 0);
+  const monthlyGstTotal = invoices.reduce(
+    (sum, inv) => sum + inv.cgst + inv.sgst + inv.igst,
+    0
+  );
+  const monthlyBillsCount = invoices.length;
 
   return (
     <section className="flex flex-col gap-gutter-lg">
@@ -88,7 +84,7 @@ export const OfficeDashboardView: React.FC<OfficeDashboardViewProps> = ({
               {activeFleetUnits} / {totalFleetUnits}
             </p>
             <p className="font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant mt-gutter-xs">
-              {5 + groundedUnits} vehicles in scheduled service
+              {groundedUnits} vehicles in scheduled service
             </p>
           </div>
         </article>

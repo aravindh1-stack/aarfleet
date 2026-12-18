@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { BrandLogo } from '../BrandLogo';
 import { formatINR, formatKm } from '../../data/initialData';
 import type {
   AttendanceRecord,
@@ -143,11 +144,7 @@ export const DriverPortalView: React.FC<DriverPortalViewProps> = ({
       {/* Mobile-First Sticky Top Header */}
       <header className="sticky top-0 z-30 h-16 bg-light-surface-container-lowest/90 dark:bg-dark-surface-container-low/90 backdrop-blur-md border-b border-light-outline-variant dark:border-dark-outline-variant px-gutter-lg flex items-center justify-between gap-gutter-sm">
         <div className="flex items-center gap-gutter-sm min-w-0">
-          <div className="w-8 h-8 shrink-0 rounded-md bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary flex items-center justify-center">
-            <span className="material-symbols-outlined text-[18px]" aria-hidden="true">
-              local_shipping
-            </span>
-          </div>
+          <BrandLogo className="h-8 w-auto object-contain shrink-0" />
           <div className="min-w-0">
             <p className="font-headline text-title-md leading-tight truncate">
               {driver.name}

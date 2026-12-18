@@ -1,4 +1,5 @@
 import React from 'react';
+import { BrandLogo } from './BrandLogo';
 import type {
   AuthUser,
   BookingTab,
@@ -108,16 +109,13 @@ export const Sidebar: React.FC<SidebarProps> = ({
               onClick={() => onNavigateOffice('/office/dashboard')}
               className="flex items-center gap-gutter-md min-w-0 text-left"
             >
-              <div className="w-9 h-9 shrink-0 rounded-md bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary flex items-center justify-center">
-                <span className="material-symbols-outlined text-[20px]" aria-hidden="true">
-                  local_shipping
-                </span>
-              </div>
-              <span
-                className={`font-headline text-title-lg tracking-tight text-light-on-surface dark:text-dark-on-surface truncate ${labelHidden}`}
-              >
-                AarFleet
-              </span>
+              <BrandLogo
+                className={
+                  isDesktopCollapsed
+                    ? 'h-8 w-8 object-contain shrink-0'
+                    : 'h-9 w-auto object-contain shrink-0'
+                }
+              />
             </button>
 
             <button

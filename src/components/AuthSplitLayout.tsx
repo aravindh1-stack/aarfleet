@@ -1,4 +1,5 @@
 import React from 'react';
+import { BrandLogo } from './BrandLogo';
 
 interface AuthSplitLayoutProps {
   quote: string;
@@ -34,14 +35,7 @@ export const AuthSplitLayout: React.FC<AuthSplitLayoutProps> = ({
             onClick={() => onNavigateRoute('/')}
             className="inline-flex items-center gap-2.5 text-left hover:opacity-90 transition-opacity whitespace-nowrap shrink-0"
           >
-            <span className="w-9 h-9 rounded-md bg-dark-primary text-dark-on-primary flex items-center justify-center">
-              <span className="material-symbols-outlined text-[19px]" aria-hidden="true">
-                local_shipping
-              </span>
-            </span>
-            <span className="font-headline text-headline-sm tracking-tight text-dark-on-surface">
-              AarFleet
-            </span>
+            <BrandLogo alwaysDark className="h-9 w-auto object-contain" />
           </button>
 
           {/* Mobile-only utility controls */}

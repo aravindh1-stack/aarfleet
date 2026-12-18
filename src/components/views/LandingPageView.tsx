@@ -1,4 +1,5 @@
 import React from 'react';
+import { BrandLogo } from '../BrandLogo';
 import type { AuthUser } from '../../types/fleet';
 
 interface LandingPageViewProps {
@@ -31,12 +32,7 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({
           }}
           className="font-headline text-title-lg tracking-tight text-light-on-surface dark:text-dark-on-surface whitespace-nowrap shrink-0 flex items-center gap-gutter-sm"
         >
-          <span className="w-8 h-8 rounded-md bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary flex items-center justify-center">
-            <span className="material-symbols-outlined text-[18px]" aria-hidden="true">
-              local_shipping
-            </span>
-          </span>
-          <span>AarFleet</span>
+          <BrandLogo className="h-8 w-auto object-contain" />
         </a>
 
         <nav
@@ -367,7 +363,7 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({
       <footer className="border-t border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-lowest/80 dark:bg-dark-surface-container-low/80 px-gutter-lg lg:px-gutter-xl py-gutter-xl">
         <div className="max-w-[1440px] mx-auto flex flex-wrap items-center justify-between gap-gutter-md">
           <div className="flex items-center gap-gutter-md">
-            <span className="font-headline text-title-md">AarFleet</span>
+            <BrandLogo className="h-7 w-auto object-contain" />
             <span className="font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
               Part of AarGa Hub · Multi-Tenant Transport SaaS
             </span>

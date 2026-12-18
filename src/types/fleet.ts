@@ -1,4 +1,113 @@
-export type UserRole = 'admin' | 'dispatcher' | 'accountant' | 'driver';
+export type UserRole = 'admin' | 'dispatcher' | 'accountant' | 'driver' | 'platform_admin';
+
+export type OnboardingApprovalStatus =
+  | 'pending_review'
+  | 'approved'
+  | 'rejected'
+  | 'info_requested';
+
+export interface CompanyOnboardingRequest {
+  id: string;
+  owner_user_id: string;
+  legal_name: string;
+  trade_name?: string;
+  owner_name: string;
+  contact_email: string;
+  contact_phone: string;
+  city: string;
+  state_name: string;
+  state_code?: string;
+  gstin?: string;
+  fleet_size: number;
+  approval_status: OnboardingApprovalStatus;
+  review_note?: string;
+  company_id?: string;
+  created_at: string;
+}
+
+export type SuperAdminRoute =
+  | '/super-admin/dashboard'
+  | '/super-admin/approvals'
+  | '/super-admin/tenants'
+  | '/super-admin/audit';
+
+export interface SuperAdminDashboardKpis {
+  totalAgencies: number;
+  pendingApprovals: number;
+  activeVehicles: number;
+  totalDrivers: number;
+  bookingsThisMonth: number;
+  suspendedTenants: number;
+}
+
+export interface SuperAdminTenantItem {
+  id: string;
+  name: string;
+  gstin: string;
+  address: string;
+  state_code: string;
+  plan_tier: 'starter' | 'growth' | 'enterprise';
+  status: 'active' | 'suspended';
+  created_at: string;
+  vehiclesCount: number;
+  driversCount: number;
+  bookingsCount: number;
+  invoicesCount: number;
+  lastActivityAt: string;
+}
+
+export interface SuperAdminTenantSnapshot {
+  company: {
+    id: string;
+    name: string;
+    gstin: string | null;
+    address: string | null;
+    state_code: string | null;
+    plan_tier: string;
+    status: string;
+    created_at: string;
+  };
+  recentTrips: Array<{
+    id: string;
+    booking_code: string;
+    customer_name: string;
+    origin: string;
+    destination: string;
+    dispatch_status: string;
+    freight_amount: number;
+    created_at: string;
+  }>;
+  drivers: Array<{
+    id: string;
+    username: string;
+    full_name: string;
+    phone: string;
+    account_status: string;
+    license_expiry: string | null;
+  }>;
+  expiryAlerts: Array<{ subject: string; doc: string; expiry: string }>;
+  auditLogs: PlatformAuditLog[];
+}
+
+export interface PlatformAuditLog {
+  id: string;
+  actor_user_id: string | null;
+  actor_email: string;
+  action: string;
+  target_type: string;
+  target_id: string | null;
+  target_label: string | null;
+  details: Record<string, unknown>;
+  created_at: string;
+}
+
+export type AuthContext =
+  | { status: 'unauthenticated' }
+  | { status: 'platform_admin'; user: AuthUser }
+  | { status: 'workspace_member'; user: AuthUser }
+  | { status: 'pending_approval'; request: CompanyOnboardingRequest; email: string }
+  | { status: 'suspended'; companyName: string }
+  | { status: 'unassigned'; email: string; fullName: string };
 
 export type AccountStatus = 'Active' | 'Blocked';
 

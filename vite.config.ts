@@ -1,14 +1,31 @@
 import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
+import dotenv from 'dotenv';
+import express from 'express';
 import fs from 'fs';
 import path from 'path';
-import {defineConfig} from 'vite';
+import {defineConfig, type Connect} from 'vite';
+import {createApiRouter} from './server/api.ts';
+
+dotenv.config({ path: '.env.local' });
+dotenv.config();
 
 export default defineConfig(() => {
   return {
     plugins: [
       react(),
       tailwindcss(),
+      {
+        name: 'aarfleet-api-middleware',
+        configureServer(server) {
+          const apiApp = express();
+          apiApp.use(createApiRouter());
+          server.middlewares.use(
+            '/api',
+            apiApp as unknown as Connect.NextHandleFunction
+          );
+        },
+      },
       // Copies src/assets into dist/ so root-relative URLs like
       // "/src/assets/images/..." (e.g. generate_image output) still resolve
       // in production builds. Do not remove.
