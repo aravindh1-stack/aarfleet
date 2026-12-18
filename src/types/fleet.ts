@@ -1,6 +1,37 @@
-export type AppMode = 'office' | 'driver';
+export type UserRole = 'admin' | 'dispatcher' | 'accountant' | 'driver';
 
-export type ViewId =
+export type AccountStatus = 'Active' | 'Blocked';
+
+export interface CompanyWorkspace {
+  company_id: string;
+  name: string;
+  hub_city: string;
+  gstin: string;
+  state_code: string;
+  invoice_prefix: string;
+  fc_alert_days: number;
+  permit_alert_days: number;
+  min_mileage_km_l: number;
+}
+
+export interface AuthUser {
+  id: string;
+  company_id: string;
+  role: UserRole;
+  name: string;
+  username: string;
+  phone: string;
+  email: string;
+  title: string;
+  driver_id?: string;
+}
+
+export interface OfficeAccountRecord extends AuthUser {
+  password: string;
+  account_status: AccountStatus;
+}
+
+export type OfficeViewId =
   | 'office-dashboard'
   | 'leads'
   | 'bookings-trips'
@@ -8,16 +39,25 @@ export type ViewId =
   | 'drivers-attendance'
   | 'logs-billing'
   | 'reports-analytics'
-  | 'integrations';
+  | 'integrations-settings';
 
 export type BookingTab = 'create' | 'next' | 'details';
-export type DriverTab = 'directory' | 'attendance' | 'add';
+export type DriverTab = 'directory' | 'add' | 'attendance';
 export type LogsTab = 'duty' | 'fuel' | 'billing';
+export type IntegrationsSettingsTab = 'integrations' | 'settings';
+
+export type DriverPortalRoute =
+  | '/driver/home'
+  | '/driver/trips'
+  | '/driver/odometer'
+  | '/driver/fuel'
+  | '/driver/bills';
 
 export type LeadStage = 'New' | 'Contacted' | 'Quoted' | 'Converted';
 
 export interface LeadItem {
   id: string;
+  company_id: string;
   source: string;
   company: string;
   route: string;
@@ -26,6 +66,13 @@ export interface LeadItem {
   contactPerson: string;
   phone: string;
 }
+
+export type DriverTripStep =
+  | 'Accepted'
+  | 'En Route'
+  | 'Reached'
+  | 'Loading'
+  | 'Delivered';
 
 export type TripStatus =
   | 'On Time'
@@ -37,15 +84,21 @@ export type TripStatus =
 
 export interface BookingTrip {
   id: string;
+  company_id: string;
   bookingCode: string;
   vehicleReg: string;
   vehicleType: string;
   origin: string;
   destination: string;
   distanceKm: number;
+  driverId: string;
   driverName: string;
+  driverPhone: string;
+  dispatchPhone: string;
   eta: string;
   status: TripStatus;
+  driverStep: DriverTripStep;
+  cargoSummary: string;
   consignee: string;
   gstin: string;
   baseFreight: number;
@@ -55,6 +108,7 @@ export interface BookingTrip {
   totalPayable: number;
   advancePaid: number;
   driverBatta: number;
+  battaStatus: 'Pending' | 'Approved' | 'Settled';
   telemetryNote: string;
   nextPickup: string;
 }
@@ -63,6 +117,7 @@ export type VehicleStatus = 'Active' | 'Expiring' | 'Grounded';
 
 export interface Vehicle {
   id: string;
+  company_id: string;
   regNumber: string;
   type: string;
   assignedDriver: string;
@@ -77,8 +132,11 @@ export type DriverComplianceStatus = 'HMV Valid' | 'Expiring Soon';
 
 export interface Driver {
   id: string;
+  company_id: string;
+  role: 'driver';
   name: string;
   mobile: string;
+  email: string;
   licenseNumber: string;
   licenseExpiry: string;
   bankDetails: string;
@@ -87,12 +145,17 @@ export interface Driver {
   corridorOrHub: string;
   complianceStatus: DriverComplianceStatus;
   daysToExpiry?: number;
+  username: string;
+  tempPassword: string;
+  accountStatus: AccountStatus;
 }
 
 export type AttendanceStatus = 'On Trip' | 'Present' | 'Leave' | 'Absent';
 
 export interface AttendanceRecord {
   id: string;
+  company_id: string;
+  driverId: string;
   driverName: string;
   checkIn: string;
   checkOut: string;
@@ -102,17 +165,26 @@ export interface AttendanceRecord {
 
 export interface DutyLog {
   id: string;
+  company_id: string;
+  driverId?: string;
   vehicleReg: string;
   startKm: number;
   endKm: number;
+  photoDataUrl?: string;
+  loggedAt?: string;
   status: 'On Duty' | 'Completed';
 }
 
 export interface FuelLog {
   id: string;
+  company_id: string;
+  driverId?: string;
   vehicleReg: string;
   liters: number;
   fuelCost: number;
+  odometerKm?: number;
+  stationName?: string;
+  receiptPhotoUrl?: string;
   distanceCovered: number;
   efficiencyKmPerL: number;
   loggedAt: string;
@@ -122,6 +194,7 @@ export type InvoiceStatus = 'Paid' | 'Pending' | 'Overdue';
 
 export interface GstInvoice {
   id: string;
+  company_id: string;
   invoiceNumber: string;
   customer: string;
   gstin: string;
@@ -137,6 +210,7 @@ export interface GstInvoice {
 
 export interface IntegrationItem {
   id: string;
+  company_id: string;
   name: string;
   description: string;
   enabled: boolean;
@@ -146,6 +220,7 @@ export interface IntegrationItem {
 
 export interface ExpiryAlert {
   id: string;
+  company_id: string;
   subject: string;
   documentName: string;
   urgencyLabel: string;
@@ -167,6 +242,17 @@ export interface RouteUtilization {
   activeUnits: number;
 }
 
+export interface GeneratedCredentialsPayload {
+  driverId: string;
+  driverName: string;
+  mobile: string;
+  assignedVehicle: string;
+  username: string;
+  tempPassword: string;
+  companyName: string;
+  isReset?: boolean;
+}
+
 export type BottomSheetState =
   | { type: 'closed' }
   | { type: 'trip-detail'; tripId: string }
@@ -177,9 +263,12 @@ export type BottomSheetState =
   | { type: 'add-vehicle' }
   | { type: 'vehicle-detail'; vehicleId: string }
   | { type: 'expiry-action'; alertId: string }
-  | { type: 'integration-config'; integrationId: string };
+  | { type: 'integration-config'; integrationId: string }
+  | { type: 'driver-credentials'; credentials: GeneratedCredentialsPayload };
 
 export interface FleetAppState {
+  company: CompanyWorkspace;
+  officeAccounts: OfficeAccountRecord[];
   trips: BookingTrip[];
   selectedBookingId: string;
   leads: LeadItem[];

@@ -13,7 +13,8 @@ interface LogsBillingViewProps {
   dutyLogs: DutyLog[];
   fuelLogs: FuelLog[];
   invoices: GstInvoice[];
-  onSetTab: (tab: LogsTab) => void;
+  minMileageThreshold: number;
+  onNavigateOffice: (path: string) => void;
   onOpenFuelEntry: () => void;
   onOpenOdometerModal: (vehicleReg?: string) => void;
   onOpenInvoicePreview: (invoiceId: string) => void;
@@ -35,7 +36,8 @@ export const LogsBillingView: React.FC<LogsBillingViewProps> = ({
   dutyLogs,
   fuelLogs,
   invoices,
-  onSetTab,
+  minMileageThreshold,
+  onNavigateOffice,
   onOpenFuelEntry,
   onOpenOdometerModal,
   onOpenInvoicePreview,
@@ -64,7 +66,7 @@ export const LogsBillingView: React.FC<LogsBillingViewProps> = ({
             type="button"
             role="tab"
             aria-selected={activeTab === 'duty'}
-            onClick={() => onSetTab('duty')}
+            onClick={() => onNavigateOffice('/office/logs/duty')}
             className={tabClass(activeTab === 'duty')}
           >
             Duty &amp; Odometer
@@ -73,7 +75,7 @@ export const LogsBillingView: React.FC<LogsBillingViewProps> = ({
             type="button"
             role="tab"
             aria-selected={activeTab === 'fuel'}
-            onClick={() => onSetTab('fuel')}
+            onClick={() => onNavigateOffice('/office/logs/fuel')}
             className={tabClass(activeTab === 'fuel')}
           >
             Fuel &amp; Mileage
@@ -82,7 +84,7 @@ export const LogsBillingView: React.FC<LogsBillingViewProps> = ({
             type="button"
             role="tab"
             aria-selected={activeTab === 'billing'}
-            onClick={() => onSetTab('billing')}
+            onClick={() => onNavigateOffice('/office/billing')}
             className={tabClass(activeTab === 'billing')}
           >
             Billing &amp; Invoices
@@ -109,7 +111,7 @@ export const LogsBillingView: React.FC<LogsBillingViewProps> = ({
         </div>
       </div>
 
-      {/* Tab 1: Duty & Odometer */}
+      {/* Tab 1: Duty & Odometer (/office/logs/duty) */}
       {activeTab === 'duty' && (
         <article className="rounded-lg bg-light-surface-container-lowest/80 dark:bg-dark-surface-container/80 border border-light-outline-variant dark:border-dark-outline-variant p-gutter-xl">
           <h2 className="font-headline text-headline-sm mb-gutter-lg">
@@ -143,8 +145,15 @@ export const LogsBillingView: React.FC<LogsBillingViewProps> = ({
                     onClick={() => onOpenOdometerModal(log.vehicleReg)}
                     className="cursor-pointer hover:bg-light-surface-container-low dark:hover:bg-dark-surface-container-high transition-colors duration-state-change"
                   >
-                    <td className="py-gutter-md font-mono text-mono-sm whitespace-nowrap pr-gutter-md">
-                      {log.vehicleReg}
+                    <td className="py-gutter-md pr-gutter-md">
+                      <span className="font-mono text-mono-sm block whitespace-nowrap">
+                        {log.vehicleReg}
+                      </span>
+                      {log.loggedAt && (
+                        <span className="font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                          {log.loggedAt}
+                        </span>
+                      )}
                     </td>
                     <td className="py-gutter-md tabular-nums whitespace-nowrap pr-gutter-md">
                       {formatKm(log.startKm)}
@@ -168,7 +177,7 @@ export const LogsBillingView: React.FC<LogsBillingViewProps> = ({
         </article>
       )}
 
-      {/* Tab 2: Fuel & Mileage */}
+      {/* Tab 2: Fuel & Mileage (/office/logs/fuel) */}
       {activeTab === 'fuel' && (
         <article className="rounded-lg bg-light-surface-container-lowest/80 dark:bg-dark-surface-container/80 border border-light-outline-variant dark:border-dark-outline-variant p-gutter-xl">
           <h2 className="font-headline text-headline-sm mb-gutter-lg">
@@ -197,7 +206,7 @@ export const LogsBillingView: React.FC<LogsBillingViewProps> = ({
               </thead>
               <tbody className="divide-y divide-light-outline-variant dark:divide-dark-outline-variant">
                 {fuelLogs.map((log) => {
-                  const isOptimal = log.efficiencyKmPerL >= 3.2;
+                  const isOptimal = log.efficiencyKmPerL >= minMileageThreshold;
                   return (
                     <tr key={log.id}>
                       <td className="py-gutter-md pr-gutter-md">
@@ -237,7 +246,7 @@ export const LogsBillingView: React.FC<LogsBillingViewProps> = ({
         </article>
       )}
 
-      {/* Tab 3: Billing & Invoices */}
+      {/* Tab 3: Billing & Invoices (/office/billing) */}
       {activeTab === 'billing' && (
         <article className="rounded-lg bg-light-surface-container-lowest/80 dark:bg-dark-surface-container/80 border border-light-outline-variant dark:border-dark-outline-variant p-gutter-xl">
           <header className="flex flex-wrap items-center justify-between gap-gutter-md mb-gutter-lg">

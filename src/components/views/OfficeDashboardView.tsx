@@ -7,7 +7,6 @@ import type {
   LeadItem,
   TripStatus,
   Vehicle,
-  ViewId,
 } from '../../types/fleet';
 
 interface OfficeDashboardViewProps {
@@ -16,9 +15,7 @@ interface OfficeDashboardViewProps {
   leads: LeadItem[];
   invoices: GstInvoice[];
   expiryAlerts: ExpiryAlert[];
-  onSwitchView: (view: ViewId, subTab?: string) => void;
-  onOpenTripDetail: (tripId: string) => void;
-  onOpenFuelEntry: () => void;
+  onNavigateOffice: (path: string) => void;
   onOpenExpiryAction: (alertId: string) => void;
 }
 
@@ -42,22 +39,26 @@ export const OfficeDashboardView: React.FC<OfficeDashboardViewProps> = ({
   leads,
   invoices,
   expiryAlerts,
-  onSwitchView,
-  onOpenTripDetail,
-  onOpenFuelEntry,
+  onNavigateOffice,
   onOpenExpiryAction,
 }) => {
-  const totalFleetUnits = 43 + vehicles.length; // 48 baseline with dynamic additions
+  const totalFleetUnits = 43 + vehicles.length;
   const groundedUnits = vehicles.filter((v) => v.status === 'Grounded').length;
-  const activeFleetUnits = totalFleetUnits - 5 - groundedUnits; // 42 / 48 baseline
+  const activeFleetUnits = totalFleetUnits - 5 - groundedUnits;
   const onlinePct = ((activeFleetUnits / totalFleetUnits) * 100).toFixed(1);
 
-  const ongoingTripsCount = 13 + trips.filter((t) => t.status !== 'Delivered').length + 1;
-  const delayedCount = 2 + trips.filter((t) => t.status === 'Toll Delay' || t.status === 'Breakdown').length - 1;
+  const ongoingTripsCount =
+    13 + trips.filter((t) => t.status !== 'Delivered').length + 1;
+  const delayedCount =
+    2 +
+    trips.filter((t) => t.status === 'Toll Delay' || t.status === 'Breakdown')
+      .length -
+    1;
 
   const openLeads = 20 + leads.length;
   const quotedLeads = 5 + leads.filter((l) => l.stage === 'Quoted').length;
-  const pipelineAmount = 513300 + leads.reduce((sum, l) => sum + l.estimatedValue, 0);
+  const pipelineAmount =
+    513300 + leads.reduce((sum, l) => sum + l.estimatedValue, 0);
 
   const addedInvoicesTotal = invoices
     .slice(3)
@@ -132,7 +133,9 @@ export const OfficeDashboardView: React.FC<OfficeDashboardViewProps> = ({
 
         <article className="h-full rounded-lg bg-light-inverse-surface dark:bg-dark-surface-container-highest border border-light-inverse-surface dark:border-dark-outline-variant p-gutter-xl flex flex-col justify-between gap-gutter-md text-light-inverse-on-surface dark:text-dark-on-surface">
           <header className="flex items-center justify-between gap-gutter-sm">
-            <h2 className="font-title text-title-md opacity-85">Monthly Freight &amp; GST</h2>
+            <h2 className="font-title text-title-md opacity-85">
+              Monthly Freight &amp; GST
+            </h2>
             <span className="material-symbols-outlined text-[20px] opacity-85" aria-hidden="true">
               payments
             </span>
@@ -162,7 +165,7 @@ export const OfficeDashboardView: React.FC<OfficeDashboardViewProps> = ({
             </div>
             <button
               type="button"
-              onClick={() => onSwitchView('bookings-trips', 'next')}
+              onClick={() => onNavigateOffice('/office/bookings/queue')}
               className="font-label text-label-md text-light-on-surface dark:text-dark-on-surface underline underline-offset-4 whitespace-nowrap shrink-0"
             >
               View All Trips
@@ -194,7 +197,7 @@ export const OfficeDashboardView: React.FC<OfficeDashboardViewProps> = ({
                 {trips.slice(0, 6).map((trip) => (
                   <tr
                     key={trip.id}
-                    onClick={() => onOpenTripDetail(trip.id)}
+                    onClick={() => onNavigateOffice(`/office/bookings/${trip.id}`)}
                     className="cursor-pointer hover:bg-light-surface-container-low dark:hover:bg-dark-surface-container-high transition-colors duration-state-change"
                   >
                     <td className="py-gutter-md font-mono text-mono-sm whitespace-nowrap pr-gutter-md">
@@ -252,7 +255,9 @@ export const OfficeDashboardView: React.FC<OfficeDashboardViewProps> = ({
                     <div className="min-w-0">
                       <p
                         className={`${
-                          alert.isDriver ? 'font-title text-title-sm' : 'font-mono text-mono-sm'
+                          alert.isDriver
+                            ? 'font-title text-title-sm'
+                            : 'font-mono text-mono-sm'
                         } truncate`}
                       >
                         {alert.subject}
@@ -283,7 +288,7 @@ export const OfficeDashboardView: React.FC<OfficeDashboardViewProps> = ({
             <div className="grid grid-cols-2 gap-gutter-sm">
               <button
                 type="button"
-                onClick={() => onSwitchView('bookings-trips', 'create')}
+                onClick={() => onNavigateOffice('/office/bookings/new')}
                 className="p-gutter-md rounded-md border border-light-outline-variant dark:border-dark-outline-variant hover:bg-light-surface-container dark:hover:bg-dark-surface-container-high flex flex-col items-start gap-gutter-xs transition-colors duration-state-change"
               >
                 <span className="material-symbols-outlined text-[20px]" aria-hidden="true">
@@ -293,7 +298,7 @@ export const OfficeDashboardView: React.FC<OfficeDashboardViewProps> = ({
               </button>
               <button
                 type="button"
-                onClick={() => onSwitchView('drivers-attendance', 'add')}
+                onClick={() => onNavigateOffice('/office/drivers/new')}
                 className="p-gutter-md rounded-md border border-light-outline-variant dark:border-dark-outline-variant hover:bg-light-surface-container dark:hover:bg-dark-surface-container-high flex flex-col items-start gap-gutter-xs transition-colors duration-state-change"
               >
                 <span className="material-symbols-outlined text-[20px]" aria-hidden="true">
@@ -303,10 +308,7 @@ export const OfficeDashboardView: React.FC<OfficeDashboardViewProps> = ({
               </button>
               <button
                 type="button"
-                onClick={() => {
-                  onSwitchView('logs-billing', 'fuel');
-                  onOpenFuelEntry();
-                }}
+                onClick={() => onNavigateOffice('/office/logs/fuel')}
                 className="p-gutter-md rounded-md border border-light-outline-variant dark:border-dark-outline-variant hover:bg-light-surface-container dark:hover:bg-dark-surface-container-high flex flex-col items-start gap-gutter-xs transition-colors duration-state-change"
               >
                 <span className="material-symbols-outlined text-[20px]" aria-hidden="true">
@@ -316,7 +318,7 @@ export const OfficeDashboardView: React.FC<OfficeDashboardViewProps> = ({
               </button>
               <button
                 type="button"
-                onClick={() => onSwitchView('logs-billing', 'billing')}
+                onClick={() => onNavigateOffice('/office/billing')}
                 className="p-gutter-md rounded-md border border-light-outline-variant dark:border-dark-outline-variant hover:bg-light-surface-container dark:hover:bg-dark-surface-container-high flex flex-col items-start gap-gutter-xs transition-colors duration-state-change"
               >
                 <span className="material-symbols-outlined text-[20px]" aria-hidden="true">

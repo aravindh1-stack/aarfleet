@@ -1,0 +1,280 @@
+import React, { useEffect, useState } from 'react';
+import type {
+  CompanyWorkspace,
+  GstInvoice,
+  IntegrationItem,
+  IntegrationsSettingsTab,
+} from '../../types/fleet';
+
+interface IntegrationsSettingsViewProps {
+  activeTab: IntegrationsSettingsTab;
+  integrations: IntegrationItem[];
+  company: CompanyWorkspace;
+  invoices: GstInvoice[];
+  onNavigateOffice: (path: string) => void;
+  onToggleIntegration: (id: string) => void;
+  onConfigureIntegration: (id: string) => void;
+  onSaveCompanySettings: (updated: CompanyWorkspace) => void;
+  onExportAccountingCsv: () => void;
+}
+
+export const IntegrationsSettingsView: React.FC<IntegrationsSettingsViewProps> = ({
+  activeTab,
+  integrations,
+  company,
+  invoices,
+  onNavigateOffice,
+  onToggleIntegration,
+  onConfigureIntegration,
+  onSaveCompanySettings,
+  onExportAccountingCsv,
+}) => {
+  const [name, setName] = useState(company.name);
+  const [hubCity, setHubCity] = useState(company.hub_city);
+  const [gstin, setGstin] = useState(company.gstin);
+  const [stateCode, setStateCode] = useState(company.state_code);
+  const [invoicePrefix, setInvoicePrefix] = useState(company.invoice_prefix);
+  const [fcAlertDays, setFcAlertDays] = useState(company.fc_alert_days);
+  const [permitAlertDays, setPermitAlertDays] = useState(company.permit_alert_days);
+  const [minMileage, setMinMileage] = useState(company.min_mileage_km_l);
+
+  useEffect(() => {
+    setName(company.name);
+    setHubCity(company.hub_city);
+    setGstin(company.gstin);
+    setStateCode(company.state_code);
+    setInvoicePrefix(company.invoice_prefix);
+    setFcAlertDays(company.fc_alert_days);
+    setPermitAlertDays(company.permit_alert_days);
+    setMinMileage(company.min_mileage_km_l);
+  }, [company]);
+
+  const tabClass = (active: boolean) =>
+    `px-gutter-md py-gutter-xs rounded-sm font-label text-label-md transition-colors duration-state-change whitespace-nowrap shrink-0 ${
+      active
+        ? 'bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary'
+        : 'text-light-on-surface-variant dark:text-dark-on-surface-variant hover:text-light-on-surface dark:hover:text-dark-on-surface'
+    }`;
+
+  const handleSettingsSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    onSaveCompanySettings({
+      ...company,
+      name: name.trim() || company.name,
+      hub_city: hubCity.trim() || company.hub_city,
+      gstin: gstin.trim().toUpperCase(),
+      state_code: stateCode.trim(),
+      invoice_prefix: invoicePrefix.trim().toUpperCase(),
+      fc_alert_days: Math.max(1, Number(fcAlertDays)),
+      permit_alert_days: Math.max(1, Number(permitAlertDays)),
+      min_mileage_km_l: Math.max(1, Number(minMileage)),
+    });
+  };
+
+  return (
+    <section className="flex flex-col gap-gutter-lg">
+      <div className="flex flex-wrap items-center justify-between gap-gutter-md">
+        <div
+          className="inline-flex p-gutter-xs rounded-md bg-light-surface-container dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant"
+          role="tablist"
+        >
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === 'integrations'}
+            onClick={() => onNavigateOffice('/office/integrations')}
+            className={tabClass(activeTab === 'integrations')}
+          >
+            Integrations
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === 'settings'}
+            onClick={() => onNavigateOffice('/office/settings')}
+            className={tabClass(activeTab === 'settings')}
+          >
+            Company Settings
+          </button>
+        </div>
+
+        <button
+          type="button"
+          onClick={onExportAccountingCsv}
+          className="inline-flex items-center gap-gutter-xs px-gutter-md py-gutter-xs rounded-md border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-lowest/80 dark:bg-dark-surface-container/80 font-label text-label-md hover:bg-light-surface-container dark:hover:bg-dark-surface-container-high whitespace-nowrap"
+        >
+          <span className="material-symbols-outlined text-[18px]" aria-hidden="true">
+            download
+          </span>
+          <span>Export Tally / Zoho Ledger ({invoices.length})</span>
+        </button>
+      </div>
+
+      {activeTab === 'integrations' && (
+        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-gutter-lg">
+          {integrations.map((item) => (
+            <article
+              key={item.id}
+              className="rounded-lg bg-light-surface-container-lowest/80 dark:bg-dark-surface-container/80 border border-light-outline-variant dark:border-dark-outline-variant p-gutter-xl flex flex-col justify-between gap-gutter-md"
+            >
+              <div className="flex items-start justify-between gap-gutter-md">
+                <div>
+                  <h3 className="font-title text-title-lg">{item.name}</h3>
+                  <p className="font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant mt-gutter-xs">
+                    {item.description}
+                  </p>
+                </div>
+                <input
+                  type="checkbox"
+                  checked={item.enabled}
+                  onChange={() => onToggleIntegration(item.id)}
+                  aria-label={`Toggle ${item.name}`}
+                  className="w-5 h-5 rounded border-light-outline-variant dark:border-dark-outline-variant accent-light-primary dark:accent-dark-primary cursor-pointer shrink-0"
+                />
+              </div>
+
+              <div className="pt-gutter-sm border-t border-light-outline-variant/60 dark:border-dark-outline-variant/60 flex items-center justify-between gap-gutter-sm">
+                <span className="font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                  {item.enabled ? `Synced · ${item.lastSynced}` : 'Disabled'}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => onConfigureIntegration(item.id)}
+                  className="font-label text-label-sm underline underline-offset-4 text-light-on-surface dark:text-dark-on-surface"
+                >
+                  Configure
+                </button>
+              </div>
+            </article>
+          ))}
+        </div>
+      )}
+
+      {activeTab === 'settings' && (
+        <article className="max-w-3xl rounded-lg bg-light-surface-container-lowest/80 dark:bg-dark-surface-container/80 border border-light-outline-variant dark:border-dark-outline-variant p-gutter-xl">
+          <div className="mb-gutter-lg">
+            <h2 className="font-headline text-headline-sm">
+              Company Workspace &amp; GST Configuration
+            </h2>
+            <p className="font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant mt-gutter-xs">
+              Tenant ID:{' '}
+              <span className="font-mono text-mono-sm">{company.company_id}</span>
+            </p>
+          </div>
+
+          <form
+            onSubmit={handleSettingsSubmit}
+            className="grid grid-cols-1 md:grid-cols-2 gap-gutter-lg"
+          >
+            <div>
+              <label className="block font-label text-label-md mb-gutter-xs">
+                Company Workspace Name
+              </label>
+              <input
+                type="text"
+                required
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                className="w-full rounded-md border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-low dark:bg-dark-surface-container-high px-gutter-md py-gutter-sm font-body text-body-md"
+              />
+            </div>
+            <div>
+              <label className="block font-label text-label-md mb-gutter-xs">
+                Primary Hub City
+              </label>
+              <input
+                type="text"
+                required
+                value={hubCity}
+                onChange={(e) => setHubCity(e.target.value)}
+                className="w-full rounded-md border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-low dark:bg-dark-surface-container-high px-gutter-md py-gutter-sm font-body text-body-md"
+              />
+            </div>
+            <div>
+              <label className="block font-label text-label-md mb-gutter-xs">
+                Company GSTIN
+              </label>
+              <input
+                type="text"
+                required
+                value={gstin}
+                onChange={(e) => setGstin(e.target.value)}
+                className="w-full rounded-md border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-low dark:bg-dark-surface-container-high px-gutter-md py-gutter-sm font-mono text-mono-sm"
+              />
+            </div>
+            <div>
+              <label className="block font-label text-label-md mb-gutter-xs">
+                GST State Code
+              </label>
+              <input
+                type="text"
+                required
+                value={stateCode}
+                onChange={(e) => setStateCode(e.target.value)}
+                className="w-full rounded-md border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-low dark:bg-dark-surface-container-high px-gutter-md py-gutter-sm font-body text-body-md"
+              />
+            </div>
+            <div>
+              <label className="block font-label text-label-md mb-gutter-xs">
+                Invoice Number Prefix
+              </label>
+              <input
+                type="text"
+                required
+                value={invoicePrefix}
+                onChange={(e) => setInvoicePrefix(e.target.value)}
+                className="w-full rounded-md border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-low dark:bg-dark-surface-container-high px-gutter-md py-gutter-sm font-mono text-mono-sm"
+              />
+            </div>
+            <div>
+              <label className="block font-label text-label-md mb-gutter-xs">
+                Low Mileage Alert Threshold (km/L)
+              </label>
+              <input
+                type="number"
+                step="0.1"
+                min="1"
+                value={minMileage}
+                onChange={(e) => setMinMileage(Number(e.target.value || 3.2))}
+                className="w-full rounded-md border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-low dark:bg-dark-surface-container-high px-gutter-md py-gutter-sm font-body text-body-md tabular-nums"
+              />
+            </div>
+            <div>
+              <label className="block font-label text-label-md mb-gutter-xs">
+                FC Expiry Alert Lead (Days)
+              </label>
+              <input
+                type="number"
+                min="1"
+                value={fcAlertDays}
+                onChange={(e) => setFcAlertDays(Number(e.target.value || 15))}
+                className="w-full rounded-md border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-low dark:bg-dark-surface-container-high px-gutter-md py-gutter-sm font-body text-body-md tabular-nums"
+              />
+            </div>
+            <div>
+              <label className="block font-label text-label-md mb-gutter-xs">
+                National Permit Alert Lead (Days)
+              </label>
+              <input
+                type="number"
+                min="1"
+                value={permitAlertDays}
+                onChange={(e) => setPermitAlertDays(Number(e.target.value || 10))}
+                className="w-full rounded-md border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-low dark:bg-dark-surface-container-high px-gutter-md py-gutter-sm font-body text-body-md tabular-nums"
+              />
+            </div>
+
+            <div className="md:col-span-2 flex justify-end pt-gutter-sm">
+              <button
+                type="submit"
+                className="px-gutter-xl py-gutter-sm rounded-md bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary font-label text-label-lg"
+              >
+                Save Company Settings
+              </button>
+            </div>
+          </form>
+        </article>
+      )}
+    </section>
+  );
+};

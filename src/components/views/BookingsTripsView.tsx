@@ -21,17 +21,16 @@ interface BookingsTripsViewProps {
   prefillDraft?: {
     consignee: string;
     baseFreight: number;
-    originHint?: string;
-    destinationHint?: string;
   } | null;
-  onSetTab: (tab: BookingTab) => void;
-  onSelectBooking: (bookingId: string) => void;
+  onNavigateOffice: (path: string) => void;
   onCreateBooking: (payload: {
     origin: string;
     destination: string;
     vehicleReg: string;
     vehicleType: string;
+    driverId: string;
     driverName: string;
+    driverPhone: string;
     consignee: string;
     gstin: string;
     baseFreight: number;
@@ -40,7 +39,6 @@ interface BookingsTripsViewProps {
   }) => void;
   onUpdateTripStatus: (tripId: string, status: TripStatus) => void;
   onRecordAdvance: (tripId: string, additionalAdvance: number) => void;
-  onOpenGstLedger: () => void;
 }
 
 function bookingStatusBadge(status: TripStatus): string {
@@ -64,17 +62,17 @@ export const BookingsTripsView: React.FC<BookingsTripsViewProps> = ({
   vehicles,
   drivers,
   prefillDraft,
-  onSetTab,
-  onSelectBooking,
+  onNavigateOffice,
   onCreateBooking,
   onUpdateTripStatus,
   onRecordAdvance,
-  onOpenGstLedger,
 }) => {
   const [origin, setOrigin] = useState(ORIGIN_HUBS[0]);
   const [destination, setDestination] = useState(DESTINATION_HUBS[0]);
-  const [vehicleReg, setVehicleReg] = useState(vehicles[0]?.regNumber || 'TN 09 CK 4821');
-  const [driverName, setDriverName] = useState(drivers[0]?.name || 'Murugan K.');
+  const [vehicleReg, setVehicleReg] = useState(
+    vehicles[0]?.regNumber || 'TN 09 CK 4821'
+  );
+  const [driverId, setDriverId] = useState(drivers[0]?.id || 'drv-1');
   const [consignee, setConsignee] = useState('Lakshmi Machine Works Ltd.');
   const [gstin, setGstin] = useState('33AAACL1234F1Z5');
   const [baseFreight, setBaseFreight] = useState(35000);
@@ -98,6 +96,8 @@ export const BookingsTripsView: React.FC<BookingsTripsViewProps> = ({
   const handleDispatchSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     const matchedVeh = vehicles.find((v) => v.regNumber === vehicleReg);
+    const matchedDriver =
+      drivers.find((d) => d.id === driverId) || drivers[0];
     const shortOrigin = origin.split(' (')[0];
     const shortDest = destination.split(' (')[0];
     onCreateBooking({
@@ -105,7 +105,9 @@ export const BookingsTripsView: React.FC<BookingsTripsViewProps> = ({
       destination: shortDest,
       vehicleReg,
       vehicleType: matchedVeh?.type || '32ft MXL Container',
-      driverName,
+      driverId: matchedDriver?.id || 'drv-1',
+      driverName: matchedDriver?.name || 'Murugan K.',
+      driverPhone: matchedDriver?.mobile || '+91 98402 44120',
       consignee: consignee.trim() || 'Tamil Nadu Freight Client',
       gstin: gstin.trim() || '33AAACL1234F1Z5',
       baseFreight: Math.max(0, baseFreight),
@@ -132,28 +134,32 @@ export const BookingsTripsView: React.FC<BookingsTripsViewProps> = ({
             type="button"
             role="tab"
             aria-selected={activeTab === 'create'}
-            onClick={() => onSetTab('create')}
+            onClick={() => onNavigateOffice('/office/bookings/new')}
             className={tabClass(activeTab === 'create')}
           >
-            Create Booking
+            Booking Engine
           </button>
           <button
             type="button"
             role="tab"
             aria-selected={activeTab === 'next'}
-            onClick={() => onSetTab('next')}
+            onClick={() => onNavigateOffice('/office/bookings/queue')}
             className={tabClass(activeTab === 'next')}
           >
-            Next Stop &amp; Dest.
+            Next Booking &amp; Dest.
           </button>
           <button
             type="button"
             role="tab"
             aria-selected={activeTab === 'details'}
-            onClick={() => onSetTab('details')}
+            onClick={() =>
+              onNavigateOffice(
+                `/office/bookings/${selectedTrip?.id || 'trip-1'}`
+              )
+            }
             className={tabClass(activeTab === 'details')}
           >
-            Trip &amp; Bill Details
+            Booking &amp; Bill Details
           </button>
         </div>
         <span className="font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
@@ -161,7 +167,7 @@ export const BookingsTripsView: React.FC<BookingsTripsViewProps> = ({
         </span>
       </div>
 
-      {/* Tab 1: Create Booking */}
+      {/* Tab 1: Create Booking (/office/bookings/new) */}
       {activeTab === 'create' && (
         <form
           onSubmit={handleDispatchSubmit}
@@ -227,13 +233,13 @@ export const BookingsTripsView: React.FC<BookingsTripsViewProps> = ({
                   Driver
                 </label>
                 <select
-                  value={driverName}
-                  onChange={(e) => setDriverName(e.target.value)}
+                  value={driverId}
+                  onChange={(e) => setDriverId(e.target.value)}
                   className="w-full rounded-md border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-low dark:bg-dark-surface-container-high px-gutter-md py-gutter-sm font-body text-body-md"
                 >
                   {drivers.map((d) => (
-                    <option key={d.id} value={d.name}>
-                      {d.name}
+                    <option key={d.id} value={d.id}>
+                      {d.name} ({d.username})
                     </option>
                   ))}
                 </select>
@@ -336,7 +342,7 @@ export const BookingsTripsView: React.FC<BookingsTripsViewProps> = ({
         </form>
       )}
 
-      {/* Tab 2: Next Stop & Destination */}
+      {/* Tab 2: Next Booking & Dest. (/office/bookings/queue) */}
       {activeTab === 'next' && (
         <div className="grid grid-cols-1 md:grid-cols-2 gap-gutter-lg">
           {trips.map((trip) => (
@@ -358,7 +364,11 @@ export const BookingsTripsView: React.FC<BookingsTripsViewProps> = ({
                 {trip.origin} → {trip.destination} ({trip.distanceKm} km)
               </h3>
               <p className="font-body text-body-md text-light-on-surface-variant dark:text-dark-on-surface-variant">
-                Vehicle: {trip.vehicleReg} • ETA {trip.eta} • Consignee: {trip.consignee}
+                Vehicle: {trip.vehicleReg} • Driver: {trip.driverName} • ETA{' '}
+                {trip.eta}
+              </p>
+              <p className="font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                Consignee: {trip.consignee} · Driver Step: {trip.driverStep}
               </p>
               <div className="pt-gutter-sm border-t border-light-outline-variant dark:border-dark-outline-variant flex flex-wrap items-center justify-between gap-gutter-sm">
                 <select
@@ -379,10 +389,7 @@ export const BookingsTripsView: React.FC<BookingsTripsViewProps> = ({
 
                 <button
                   type="button"
-                  onClick={() => {
-                    onSelectBooking(trip.id);
-                    onSetTab('details');
-                  }}
+                  onClick={() => onNavigateOffice(`/office/bookings/${trip.id}`)}
                   className="font-label text-label-md underline underline-offset-4"
                 >
                   View Trip &amp; Bill Details
@@ -393,16 +400,18 @@ export const BookingsTripsView: React.FC<BookingsTripsViewProps> = ({
         </div>
       )}
 
-      {/* Tab 3: Trip & Bill Details */}
+      {/* Tab 3: Booking & Bill Details (/office/bookings/[id]) */}
       {activeTab === 'details' && selectedTrip && (
         <div className="flex flex-col gap-gutter-lg">
           <div className="flex flex-wrap items-center gap-gutter-sm">
             <span className="font-label text-label-md text-light-on-surface-variant dark:text-dark-on-surface-variant">
-              Select Booking:
+              Booking Record:
             </span>
             <select
               value={selectedTrip.id}
-              onChange={(e) => onSelectBooking(e.target.value)}
+              onChange={(e) =>
+                onNavigateOffice(`/office/bookings/${e.target.value}`)
+              }
               className="rounded-md border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-lowest dark:bg-dark-surface-container px-gutter-md py-gutter-xs font-mono text-mono-sm"
             >
               {trips.map((t) => (
@@ -455,7 +464,10 @@ export const BookingsTripsView: React.FC<BookingsTripsViewProps> = ({
                   </span>
                   <span className="tabular-nums font-title">
                     {formatINR(
-                      Math.max(0, selectedTrip.totalPayable - selectedTrip.advancePaid)
+                      Math.max(
+                        0,
+                        selectedTrip.totalPayable - selectedTrip.advancePaid
+                      )
                     )}
                   </span>
                 </div>
@@ -464,7 +476,7 @@ export const BookingsTripsView: React.FC<BookingsTripsViewProps> = ({
                     Driver Batta
                   </span>
                   <span className="tabular-nums">
-                    {formatINR(selectedTrip.driverBatta)}
+                    {formatINR(selectedTrip.driverBatta)} ({selectedTrip.battaStatus})
                   </span>
                 </div>
                 <div>
@@ -476,6 +488,10 @@ export const BookingsTripsView: React.FC<BookingsTripsViewProps> = ({
                   </span>
                 </div>
               </div>
+
+              <p className="font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                {selectedTrip.telemetryNote}
+              </p>
 
               <div className="pt-gutter-md mt-gutter-xs border-t border-light-outline-variant dark:border-dark-outline-variant flex flex-wrap items-center gap-gutter-sm">
                 <input
@@ -516,7 +532,9 @@ export const BookingsTripsView: React.FC<BookingsTripsViewProps> = ({
                       Freight + FASTag
                     </span>
                     <span className="tabular-nums">
-                      {formatINR(selectedTrip.baseFreight + selectedTrip.fastagToll)}
+                      {formatINR(
+                        selectedTrip.baseFreight + selectedTrip.fastagToll
+                      )}
                     </span>
                   </div>
                   <div className="flex justify-between">
@@ -537,7 +555,7 @@ export const BookingsTripsView: React.FC<BookingsTripsViewProps> = ({
               </div>
               <button
                 type="button"
-                onClick={onOpenGstLedger}
+                onClick={() => onNavigateOffice('/office/billing')}
                 className="w-full py-gutter-sm rounded-md bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary font-label text-label-lg"
               >
                 Open GST Invoices Ledger

@@ -1,15 +1,15 @@
 import React from 'react';
-import type { ViewId } from '../types/fleet';
+import type { OfficeViewId } from '../types/fleet';
 
 interface MobileBottomNavProps {
-  currentView: ViewId;
-  onSwitchView: (view: ViewId, subTab?: string) => void;
+  currentView: OfficeViewId;
+  onNavigateOffice: (path: string) => void;
   onOpenSidebar: () => void;
 }
 
 export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
   currentView,
-  onSwitchView,
+  onNavigateOffice,
   onOpenSidebar,
 }) => {
   const itemClass = (active: boolean) =>
@@ -26,7 +26,7 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
     >
       <button
         type="button"
-        onClick={() => onSwitchView('office-dashboard')}
+        onClick={() => onNavigateOffice('/office/dashboard')}
         className={itemClass(currentView === 'office-dashboard')}
       >
         <span className="material-symbols-outlined text-[20px]" aria-hidden="true">
@@ -36,7 +36,7 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
       </button>
       <button
         type="button"
-        onClick={() => onSwitchView('bookings-trips', 'create')}
+        onClick={() => onNavigateOffice('/office/bookings/new')}
         className={itemClass(currentView === 'bookings-trips')}
       >
         <span className="material-symbols-outlined text-[20px]" aria-hidden="true">
@@ -46,7 +46,7 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
       </button>
       <button
         type="button"
-        onClick={() => onSwitchView('fleet-management')}
+        onClick={() => onNavigateOffice('/office/fleet')}
         className={itemClass(currentView === 'fleet-management')}
       >
         <span className="material-symbols-outlined text-[20px]" aria-hidden="true">
@@ -56,7 +56,7 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
       </button>
       <button
         type="button"
-        onClick={() => onSwitchView('logs-billing', 'billing')}
+        onClick={() => onNavigateOffice('/office/billing')}
         className={itemClass(currentView === 'logs-billing')}
       >
         <span className="material-symbols-outlined text-[20px]" aria-hidden="true">
@@ -64,11 +64,7 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
         </span>
         <span>Billing</span>
       </button>
-      <button
-        type="button"
-        onClick={onOpenSidebar}
-        className={itemClass(false)}
-      >
+      <button type="button" onClick={onOpenSidebar} className={itemClass(false)}>
         <span className="material-symbols-outlined text-[20px]" aria-hidden="true">
           menu
         </span>

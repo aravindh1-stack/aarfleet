@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { formatINR, formatKm } from '../data/initialData';
+import { buildWhatsAppShareUrl } from '../services/fleetService';
 import type {
   BottomSheetState,
   FleetAppState,
@@ -43,6 +44,7 @@ interface BottomSheetModalProps {
   }) => void;
   onRenewVehicleDoc: (vehicleId: string) => void;
   onResolveExpiryAlert: (alertId: string) => void;
+  onNavigateOffice?: (path: string) => void;
 }
 
 export const BottomSheetModal: React.FC<BottomSheetModalProps> = ({
@@ -57,8 +59,8 @@ export const BottomSheetModal: React.FC<BottomSheetModalProps> = ({
   onAddVehicle,
   onRenewVehicleDoc,
   onResolveExpiryAlert,
+  onNavigateOffice,
 }) => {
-  // Form states for modal actions
   const [fuelVehicle, setFuelVehicle] = useState('TN 09 CK 4821');
   const [fuelLiters, setFuelLiters] = useState('110');
   const [fuelCost, setFuelCost] = useState('10395');
@@ -82,11 +84,17 @@ export const BottomSheetModal: React.FC<BottomSheetModalProps> = ({
   const [vehPermit, setVehPermit] = useState('2027-12-20');
   const [vehIns, setVehIns] = useState('2027-11-30');
 
+  const [copiedCreds, setCopiedCreds] = useState(false);
+
   useEffect(() => {
+    setCopiedCreds(false);
     if (sheet.type === 'fuel-entry') {
-      setFuelVehicle(sheet.defaultVehicle || state.vehicles[0]?.regNumber || 'TN 09 CK 4821');
+      setFuelVehicle(
+        sheet.defaultVehicle || state.vehicles[0]?.regNumber || 'TN 09 CK 4821'
+      );
     } else if (sheet.type === 'odometer-update') {
-      const targetReg = sheet.vehicleReg || state.dutyLogs[0]?.vehicleReg || 'TN 09 CK 4821';
+      const targetReg =
+        sheet.vehicleReg || state.dutyLogs[0]?.vehicleReg || 'TN 09 CK 4821';
       setOdoVehicle(targetReg);
       const existing = state.dutyLogs.find((d) => d.vehicleReg === targetReg);
       if (existing) {
@@ -120,7 +128,94 @@ export const BottomSheetModal: React.FC<BottomSheetModalProps> = ({
     </button>
   );
 
-  if (sheet.type === 'trip-detail') {
+  if (sheet.type === 'driver-credentials') {
+    const creds = sheet.credentials;
+    const origin =
+      typeof window !== 'undefined' ? window.location.origin : 'https://aarfleet.in';
+    const waUrl = buildWhatsAppShareUrl({
+      driverName: creds.driverName,
+      username: creds.username,
+      tempPassword: creds.tempPassword,
+      companyName: creds.companyName,
+      portalOrigin: origin,
+    });
+    const plainTextCreds = `${creds.companyName} Driver Portal\nLogin URL: ${origin}/login\nDriver: ${creds.driverName}\nUsername: ${creds.username}\nTemp Password: ${creds.tempPassword}`;
+
+    title = creds.isReset
+      ? 'Password Reset — Driver Credentials'
+      : 'Driver Account Created';
+
+    content = (
+      <div className="flex flex-col gap-gutter-md">
+        <p>
+          Portal credentials for{' '}
+          <strong className="text-light-on-surface dark:text-dark-on-surface">
+            {creds.driverName}
+          </strong>{' '}
+          ({creds.assignedVehicle}). Share these details so the driver can sign in at{' '}
+          <span className="font-mono text-mono-sm">/login</span>.
+        </p>
+
+        <div className="p-gutter-lg rounded-lg bg-light-inverse-surface dark:bg-dark-surface-container-highest text-light-inverse-on-surface dark:text-dark-on-surface flex flex-col gap-gutter-sm">
+          <div className="flex items-center justify-between">
+            <span className="text-body-sm opacity-75">Username</span>
+            <span className="font-mono text-title-md">{creds.username}</span>
+          </div>
+          <div className="flex items-center justify-between">
+            <span className="text-body-sm opacity-75">Temporary Password</span>
+            <span className="font-mono text-title-md">{creds.tempPassword}</span>
+          </div>
+          <div className="flex items-center justify-between">
+            <span className="text-body-sm opacity-75">Mobile</span>
+            <span className="font-body text-body-sm">{creds.mobile}</span>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-gutter-sm">
+          <button
+            type="button"
+            onClick={() => {
+              if (navigator.clipboard) {
+                navigator.clipboard.writeText(plainTextCreds).catch(() => {});
+              }
+              setCopiedCreds(true);
+            }}
+            className="px-gutter-md py-gutter-sm rounded-md border border-light-outline-variant dark:border-dark-outline-variant font-label text-label-md flex items-center justify-center gap-gutter-xs hover:bg-light-surface-container dark:hover:bg-dark-surface-container-high"
+          >
+            <span className="material-symbols-outlined text-[18px]" aria-hidden="true">
+              {copiedCreds ? 'check' : 'content_copy'}
+            </span>
+            <span>{copiedCreds ? 'Copied!' : 'Copy Credentials'}</span>
+          </button>
+
+          <a
+            href={waUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="px-gutter-md py-gutter-sm rounded-md bg-light-success dark:bg-dark-success text-light-on-success dark:text-dark-on-success font-label text-label-md flex items-center justify-center gap-gutter-xs hover:opacity-90"
+          >
+            <span className="material-symbols-outlined text-[18px]" aria-hidden="true">
+              share
+            </span>
+            <span>Share via WhatsApp</span>
+          </a>
+        </div>
+      </div>
+    );
+
+    footer = (
+      <button
+        type="button"
+        onClick={() => {
+          onClose();
+          if (onNavigateOffice) onNavigateOffice('/office/drivers');
+        }}
+        className="px-gutter-lg py-gutter-sm rounded-md bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary font-label text-label-lg"
+      >
+        View Driver Management
+      </button>
+    );
+  } else if (sheet.type === 'trip-detail') {
     const trip = state.trips.find((t) => t.id === sheet.tripId) || state.trips[0];
     title = `Trip #${trip.bookingCode} Telemetry`;
     content = (
@@ -379,7 +474,9 @@ export const BottomSheetModal: React.FC<BottomSheetModalProps> = ({
         {matchingDuty && (
           <p className="font-body text-body-sm">
             Current Start KM:{' '}
-            <strong className="tabular-nums">{formatKm(matchingDuty.startKm)}</strong>
+            <strong className="tabular-nums">
+              {formatKm(matchingDuty.startKm)}
+            </strong>
           </p>
         )}
 
@@ -713,8 +810,8 @@ export const BottomSheetModal: React.FC<BottomSheetModalProps> = ({
             </strong>
           </p>
           <p className="text-body-sm">
-            Current urgency: {alert.urgencyLabel}. Confirm once RTO renewal receipt
-            or Parivahan e-FC upload is verified.
+            Current urgency: {alert.urgencyLabel}. Confirm once RTO renewal
+            receipt or Parivahan e-FC upload is verified.
           </p>
         </div>
       );
@@ -753,7 +850,10 @@ export const BottomSheetModal: React.FC<BottomSheetModalProps> = ({
             {integration.endpointHint}
           </div>
           <p className="text-body-sm">
-            Status: {integration.enabled ? `Connected (${integration.lastSynced})` : 'Paused'}
+            Status:{' '}
+            {integration.enabled
+              ? `Connected (${integration.lastSynced})`
+              : 'Paused'}
           </p>
         </div>
       );
