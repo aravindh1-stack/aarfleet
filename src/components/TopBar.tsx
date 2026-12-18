@@ -5,9 +5,7 @@ interface TopBarProps {
   title: string;
   company: CompanyWorkspace;
   currentUser: AuthUser;
-  isDark: boolean;
   onOpenMobileSidebar: () => void;
-  onToggleTheme: () => void;
   onNewBooking: () => void;
   onNavigateRoute: (path: string) => void;
   onLogout: () => void;
@@ -23,9 +21,7 @@ export const TopBar: React.FC<TopBarProps> = ({
   title,
   company,
   currentUser,
-  isDark,
   onOpenMobileSidebar,
-  onToggleTheme,
   onNewBooking,
   onNavigateRoute,
   onLogout,
@@ -75,18 +71,6 @@ export const TopBar: React.FC<TopBarProps> = ({
           <span className="max-w-[200px] truncate">{company.name}</span>
         </button>
 
-        {/* Light / Dark Theme Toggle */}
-        <button
-          type="button"
-          onClick={onToggleTheme}
-          aria-label="Toggle light or dark theme"
-          className="inline-flex items-center justify-center w-10 h-10 rounded-md bg-light-surface-container-lowest/80 dark:bg-dark-surface-container/80 backdrop-blur-md border border-light-outline-variant dark:border-dark-outline-variant text-light-on-surface dark:text-dark-on-surface transition-colors duration-state-change hover:bg-light-surface-container dark:hover:bg-dark-surface-container-high shrink-0"
-        >
-          <span className="material-symbols-outlined text-[20px]" aria-hidden="true">
-            {isDark ? 'light_mode' : 'dark_mode'}
-          </span>
-        </button>
-
         {/* Primary Quick Action */}
         <button
           type="button"
@@ -99,84 +83,89 @@ export const TopBar: React.FC<TopBarProps> = ({
           <span>New Booking</span>
         </button>
 
-        {/* User Profile Menu */}
+        {/* Compact Rounded Profile Icon Button */}
         <div className="relative" ref={menuRef}>
           <button
             type="button"
             onClick={() => setMenuOpen((prev) => !prev)}
             aria-expanded={menuOpen}
             aria-haspopup="menu"
-            className="inline-flex items-center gap-gutter-sm pl-gutter-xs pr-gutter-sm py-gutter-xs rounded-md border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-lowest dark:bg-dark-surface-container hover:bg-light-surface-container dark:hover:bg-dark-surface-container-high transition-colors"
+            aria-label="Open profile menu"
+            title={`${currentUser.name} (${currentUser.role})`}
+            className="w-10 h-10 rounded-full border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-lowest dark:bg-dark-surface-container hover:bg-light-surface-container dark:hover:bg-dark-surface-container-high text-light-on-surface dark:text-dark-on-surface flex items-center justify-center transition-colors shadow-xs"
           >
-            <span className="w-7 h-7 rounded-full bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary flex items-center justify-center font-label text-label-sm">
-              {getInitials(currentUser.name)}
-            </span>
-            <span className="hidden xl:block text-left">
-              <span className="block font-title text-title-sm leading-none">
-                {currentUser.name}
-              </span>
-              <span className="block font-body text-[11px] text-light-on-surface-variant dark:text-dark-on-surface-variant capitalize">
-                {currentUser.role}
-              </span>
-            </span>
-            <span className="material-symbols-outlined text-[18px] text-light-on-surface-variant dark:text-dark-on-surface-variant" aria-hidden="true">
-              expand_more
+            <span className="material-symbols-outlined text-[20px]" aria-hidden="true">
+              person
             </span>
           </button>
 
           {menuOpen && (
             <div
               role="menu"
-              className="absolute right-0 mt-gutter-xs w-60 rounded-lg bg-light-surface-container-lowest dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant shadow-xl p-gutter-sm flex flex-col gap-gutter-xs z-50"
+              className="absolute right-0 mt-3 w-72 rounded-xl bg-light-surface-container-lowest dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant shadow-xl p-3 flex flex-col gap-2 z-50"
             >
-              <div className="px-gutter-sm py-gutter-xs border-b border-light-outline-variant dark:border-dark-outline-variant">
-                <p className="font-title text-title-sm truncate">{currentUser.name}</p>
-                <p className="font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant truncate">
-                  {currentUser.email} · {currentUser.role.toUpperCase()}
-                </p>
+              <div className="px-3 py-2.5 rounded-lg bg-light-surface-container-low dark:bg-dark-surface-container-high flex items-center gap-3">
+                <span className="w-9 h-9 shrink-0 rounded-full bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary flex items-center justify-center font-label text-label-sm">
+                  {getInitials(currentUser.name)}
+                </span>
+                <div className="min-w-0">
+                  <p className="font-title text-title-sm truncate">{currentUser.name}</p>
+                  <p className="font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant truncate">
+                    {currentUser.email}
+                  </p>
+                  <span className="inline-block mt-1 px-2 py-0.5 rounded-full bg-light-surface-container dark:bg-dark-surface-container text-[10px] font-label uppercase tracking-wider text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                    {currentUser.role}
+                  </span>
+                </div>
               </div>
-              <button
-                type="button"
-                role="menuitem"
-                onClick={() => {
-                  setMenuOpen(false);
-                  onNavigateRoute('/office/settings');
-                }}
-                className="w-full text-left px-gutter-sm py-gutter-xs rounded-sm font-label text-label-md hover:bg-light-surface-container dark:hover:bg-dark-surface-container-high flex items-center gap-gutter-sm"
-              >
-                <span className="material-symbols-outlined text-[18px]" aria-hidden="true">
-                  settings
-                </span>
-                <span>Company Settings</span>
-              </button>
-              <button
-                type="button"
-                role="menuitem"
-                onClick={() => {
-                  setMenuOpen(false);
-                  onNavigateRoute('/');
-                }}
-                className="w-full text-left px-gutter-sm py-gutter-xs rounded-sm font-label text-label-md hover:bg-light-surface-container dark:hover:bg-dark-surface-container-high flex items-center gap-gutter-sm"
-              >
-                <span className="material-symbols-outlined text-[18px]" aria-hidden="true">
-                  home
-                </span>
-                <span>AarFleet Home</span>
-              </button>
-              <button
-                type="button"
-                role="menuitem"
-                onClick={() => {
-                  setMenuOpen(false);
-                  onLogout();
-                }}
-                className="w-full text-left px-gutter-sm py-gutter-xs rounded-sm font-label text-label-md text-light-error dark:text-dark-error hover:bg-light-error-container/50 dark:hover:bg-dark-error-container/40 flex items-center gap-gutter-sm"
-              >
-                <span className="material-symbols-outlined text-[18px]" aria-hidden="true">
-                  logout
-                </span>
-                <span>Sign Out</span>
-              </button>
+
+              <div className="flex flex-col gap-1 pt-1">
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setMenuOpen(false);
+                    onNavigateRoute('/office/settings');
+                  }}
+                  className="w-full text-left px-3 py-2.5 rounded-lg font-label text-label-md hover:bg-light-surface-container dark:hover:bg-dark-surface-container-high flex items-center gap-3 transition-colors"
+                >
+                  <span className="material-symbols-outlined text-[19px]" aria-hidden="true">
+                    account_circle
+                  </span>
+                  <span>View Profile &amp; Settings</span>
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setMenuOpen(false);
+                    onNavigateRoute('/office/integrations');
+                  }}
+                  className="w-full text-left px-3 py-2.5 rounded-lg font-label text-label-md hover:bg-light-surface-container dark:hover:bg-dark-surface-container-high flex items-center gap-3 transition-colors"
+                >
+                  <span className="material-symbols-outlined text-[19px]" aria-hidden="true">
+                    hub
+                  </span>
+                  <span>Integrations &amp; API</span>
+                </button>
+              </div>
+
+              <div className="pt-1 border-t border-light-outline-variant dark:border-dark-outline-variant">
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setMenuOpen(false);
+                    onLogout();
+                  }}
+                  className="w-full text-left px-3 py-2.5 rounded-lg font-label text-label-md text-light-error dark:text-dark-error hover:bg-light-error-container/50 dark:hover:bg-dark-error-container/40 flex items-center gap-3 transition-colors"
+                >
+                  <span className="material-symbols-outlined text-[19px]" aria-hidden="true">
+                    logout
+                  </span>
+                  <span>Sign Out</span>
+                </button>
+              </div>
             </div>
           )}
         </div>

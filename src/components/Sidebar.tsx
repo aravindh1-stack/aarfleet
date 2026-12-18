@@ -52,14 +52,18 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onToggleBranch,
 }) => {
   const navBtnClass = (active: boolean) =>
-    `w-full flex items-center gap-gutter-md px-gutter-md py-gutter-sm rounded-md font-label text-label-lg text-left transition-colors duration-state-change whitespace-nowrap ${
+    `w-full flex items-center ${
+      isDesktopCollapsed ? 'lg:justify-center lg:px-0' : ''
+    } gap-gutter-md px-gutter-md py-gutter-sm rounded-md font-label text-label-lg text-left transition-colors duration-state-change whitespace-nowrap ${
       active
         ? 'bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary'
         : 'text-light-on-surface-variant dark:text-dark-on-surface-variant hover:bg-light-surface-container dark:hover:bg-dark-surface-container'
     }`;
 
   const branchBtnClass = (active: boolean) =>
-    `w-full flex items-center gap-gutter-md px-gutter-md py-gutter-sm rounded-md font-label text-label-lg text-left transition-colors duration-state-change whitespace-nowrap ${
+    `w-full flex items-center ${
+      isDesktopCollapsed ? 'lg:justify-center lg:px-0' : ''
+    } gap-gutter-md px-gutter-md py-gutter-sm rounded-md font-label text-label-lg text-left transition-colors duration-state-change whitespace-nowrap ${
       active
         ? 'bg-light-surface-container dark:bg-dark-surface-container text-light-on-surface dark:text-dark-on-surface'
         : 'text-light-on-surface-variant dark:text-dark-on-surface-variant hover:bg-light-surface-container dark:hover:bg-dark-surface-container'
@@ -102,29 +106,39 @@ export const Sidebar: React.FC<SidebarProps> = ({
           isMobileOpen ? 'translate-x-0' : '-translate-x-full lg:translate-x-0'
         }`}
       >
-        <div className="p-gutter-lg flex flex-col gap-gutter-lg overflow-y-auto">
-          <div className="flex items-center justify-between px-gutter-sm py-gutter-xs gap-gutter-sm">
+        <div className="p-gutter-lg flex flex-col gap-gutter-lg overflow-y-auto no-scrollbar">
+          <div
+            className={`flex items-center ${
+              isDesktopCollapsed ? 'lg:flex-col lg:gap-2' : 'justify-between gap-gutter-sm'
+            } px-gutter-xs py-gutter-xs`}
+          >
             <button
               type="button"
               onClick={() => onNavigateOffice('/office/dashboard')}
-              className="flex items-center gap-gutter-md min-w-0 text-left"
+              className="flex items-center gap-2.5 min-w-0 text-left"
             >
               <BrandLogo
                 className={
                   isDesktopCollapsed
                     ? 'h-8 w-8 object-contain shrink-0'
-                    : 'h-9 w-auto object-contain shrink-0'
+                    : 'h-8 w-auto object-contain shrink-0'
                 }
               />
+              <span
+                className={`font-headline font-bold text-title-lg tracking-tight text-light-on-surface dark:text-dark-on-surface truncate ${labelHidden}`}
+              >
+                AarFleet
+              </span>
             </button>
 
             <button
               type="button"
               onClick={onToggleDesktopCollapse}
               aria-label={isDesktopCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
-              className="hidden lg:inline-flex p-gutter-xs rounded-md text-light-on-surface-variant dark:text-dark-on-surface-variant hover:bg-light-surface-container dark:hover:bg-dark-surface-container"
+              title={isDesktopCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+              className="hidden lg:inline-flex items-center justify-center w-7 h-7 rounded-md border border-light-outline-variant dark:border-dark-outline-variant text-light-on-surface-variant dark:text-dark-on-surface-variant hover:bg-light-surface-container dark:hover:bg-dark-surface-container transition-colors shrink-0"
             >
-              <span className="material-symbols-outlined text-[18px]" aria-hidden="true">
+              <span className="material-symbols-outlined text-[16px]" aria-hidden="true">
                 {isDesktopCollapsed ? 'chevron_right' : 'chevron_left'}
               </span>
             </button>
@@ -235,6 +249,19 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 local_shipping
               </span>
               <span className={`truncate ${labelHidden}`}>Fleet &amp; Vehicles</span>
+            </button>
+
+            {/* 4b. Hubs & Branches */}
+            <button
+              type="button"
+              onClick={() => onNavigateOffice('/office/hubs')}
+              title="Hubs & Areas"
+              className={navBtnClass(currentView === 'hubs')}
+            >
+              <span className="material-symbols-outlined text-[18px] shrink-0" aria-hidden="true">
+                location_on
+              </span>
+              <span className={`truncate ${labelHidden}`}>Hubs &amp; Areas</span>
             </button>
 
             {/* 5. Drivers & Attendance (Expandable) */}
@@ -411,19 +438,20 @@ export const Sidebar: React.FC<SidebarProps> = ({
           </nav>
         </div>
 
-        <div className="p-gutter-lg border-t border-light-outline-variant dark:border-dark-outline-variant">
-          <div className="rounded-md bg-light-surface-container/80 dark:bg-dark-surface-container/80 p-gutter-sm flex items-center gap-gutter-md">
-            <div className="w-8 h-8 shrink-0 rounded-full bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary flex items-center justify-center font-label text-label-md">
-              {getInitials(currentUser.name)}
-            </div>
-            <div className={`min-w-0 ${labelHidden}`}>
-              <p className="font-title text-title-sm text-light-on-surface dark:text-dark-on-surface truncate">
-                {currentUser.name}
-              </p>
-              <p className="font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant truncate">
-                {company.hub_city}
-              </p>
-            </div>
+        <div className="px-gutter-lg py-gutter-md border-t border-light-outline-variant dark:border-dark-outline-variant">
+          <div
+            className={`flex flex-col ${
+              isDesktopCollapsed ? 'lg:items-center lg:text-center' : 'items-start'
+            }`}
+          >
+            <p
+              className={`font-headline font-semibold text-title-sm text-light-on-surface dark:text-dark-on-surface leading-tight ${labelHidden}`}
+            >
+              AarGa Hub.
+            </p>
+            <p className="font-mono text-[11px] text-light-on-surface-variant dark:text-dark-on-surface-variant mt-0.5">
+              v0.0.1
+            </p>
           </div>
         </div>
       </aside>

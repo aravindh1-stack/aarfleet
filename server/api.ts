@@ -341,7 +341,9 @@ export function createApiRouter(): Router {
         email,
         licenseNumber,
         licenseExpiry,
+        salaryType,
         salaryPackage,
+        baseSalary: rawBaseSalary,
         assignedVehicle,
       } = req.body || {};
 
@@ -402,9 +404,14 @@ export function createApiRouter(): Router {
           ? rawEmail
           : `${username.toLowerCase()}@driver.aarfleet.local`;
 
-      // Parse base_salary if numeric present in salaryPackage string
-      const numericSalaryMatch = String(salaryPackage || '').replace(/,/g, '').match(/\d+/);
-      const baseSalary = numericSalaryMatch ? Number(numericSalaryMatch[0]) : 0;
+      const isTripBased = salaryType === 'trip_based';
+      const baseSalary = isTripBased
+        ? 0
+        : Number(rawBaseSalary) ||
+          Number(String(salaryPackage || '').replace(/,/g, '').match(/\d+/)?.[0] || 0);
+      const resolvedSalaryType = isTripBased
+        ? 'Load (Trip) Based'
+        : String(salaryPackage || 'Monthly Salary');
 
       // 1. Create Supabase Auth User
       const { data: createdAuth, error: authErr } = await ctx.admin.auth.admin.createUser({
@@ -439,7 +446,7 @@ export function createApiRouter(): Router {
           phone,
           license_number: licenseNo,
           license_expiry: licenseExpiry || null,
-          salary_type: String(salaryPackage || 'monthly'),
+          salary_type: resolvedSalaryType,
           base_salary: baseSalary,
           assigned_vehicle_id: assignedVehicleId,
           account_status: 'active',

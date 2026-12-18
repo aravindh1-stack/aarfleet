@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import type {
+  AuthUser,
   CompanyWorkspace,
   GstInvoice,
   IntegrationItem,
@@ -10,8 +11,11 @@ interface IntegrationsSettingsViewProps {
   activeTab: IntegrationsSettingsTab;
   integrations: IntegrationItem[];
   company: CompanyWorkspace;
+  currentUser: AuthUser;
+  isDark: boolean;
   invoices: GstInvoice[];
   onNavigateOffice: (path: string) => void;
+  onToggleTheme: () => void;
   onToggleIntegration: (id: string) => void;
   onConfigureIntegration: (id: string) => void;
   onSaveCompanySettings: (updated: CompanyWorkspace) => void;
@@ -22,8 +26,11 @@ export const IntegrationsSettingsView: React.FC<IntegrationsSettingsViewProps> =
   activeTab,
   integrations,
   company,
+  currentUser,
+  isDark,
   invoices,
   onNavigateOffice,
+  onToggleTheme,
   onToggleIntegration,
   onConfigureIntegration,
   onSaveCompanySettings,
@@ -94,7 +101,7 @@ export const IntegrationsSettingsView: React.FC<IntegrationsSettingsViewProps> =
             onClick={() => onNavigateOffice('/office/settings')}
             className={tabClass(activeTab === 'settings')}
           >
-            Company Settings
+            Profile &amp; Settings
           </button>
         </div>
 
@@ -151,7 +158,94 @@ export const IntegrationsSettingsView: React.FC<IntegrationsSettingsViewProps> =
       )}
 
       {activeTab === 'settings' && (
-        <article className="max-w-3xl rounded-lg bg-light-surface-container-lowest/80 dark:bg-dark-surface-container/80 border border-light-outline-variant dark:border-dark-outline-variant p-gutter-xl">
+        <div className="w-full grid grid-cols-1 xl:grid-cols-12 gap-gutter-lg items-start">
+          {/* Left Column (4 cols): User Profile & Appearance Card */}
+          <article className="xl:col-span-4 rounded-lg bg-light-surface-container-lowest/80 dark:bg-dark-surface-container/80 border border-light-outline-variant dark:border-dark-outline-variant p-gutter-xl flex flex-col gap-gutter-lg">
+            <div className="flex items-center gap-gutter-md">
+              <div className="w-12 h-12 shrink-0 rounded-full bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary flex items-center justify-center font-headline font-bold text-title-md">
+                {currentUser.name
+                  .trim()
+                  .split(/\s+/)
+                  .map((p) => p[0])
+                  .join('')
+                  .slice(0, 2)
+                  .toUpperCase()}
+              </div>
+              <div className="min-w-0">
+                <h2 className="font-headline text-headline-sm truncate">{currentUser.name}</h2>
+                <p className="font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant truncate">
+                  {currentUser.email}
+                </p>
+                <span className="inline-block mt-1 px-2 py-0.5 rounded-full bg-light-surface-container dark:bg-dark-surface-container-high font-label text-[11px] uppercase tracking-wider">
+                  {currentUser.role}
+                </span>
+              </div>
+            </div>
+
+            <div className="flex flex-col gap-gutter-sm pt-gutter-md border-t border-light-outline-variant dark:border-dark-outline-variant">
+              <p className="font-label text-label-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                Interface Appearance
+              </p>
+              <div className="grid grid-cols-2 p-1 rounded-md bg-light-surface-container dark:bg-dark-surface-container-high border border-light-outline-variant dark:border-dark-outline-variant">
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (isDark) onToggleTheme();
+                  }}
+                  className={`inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-sm font-label text-label-md transition-colors ${
+                    !isDark
+                      ? 'bg-light-primary text-light-on-primary'
+                      : 'text-dark-on-surface-variant hover:text-dark-on-surface'
+                  }`}
+                >
+                  <span className="material-symbols-outlined text-[16px]" aria-hidden="true">
+                    light_mode
+                  </span>
+                  Light
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (!isDark) onToggleTheme();
+                  }}
+                  className={`inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-sm font-label text-label-md transition-colors ${
+                    isDark
+                      ? 'bg-dark-primary text-dark-on-primary'
+                      : 'text-light-on-surface-variant hover:text-light-on-surface'
+                  }`}
+                >
+                  <span className="material-symbols-outlined text-[16px]" aria-hidden="true">
+                    dark_mode
+                  </span>
+                  Dark
+                </button>
+              </div>
+            </div>
+
+            <div className="flex flex-col gap-gutter-md pt-gutter-md border-t border-light-outline-variant dark:border-dark-outline-variant">
+              <div>
+                <p className="font-label text-label-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                  Username
+                </p>
+                <p className="font-mono text-mono-sm mt-0.5">{currentUser.username}</p>
+              </div>
+              <div>
+                <p className="font-label text-label-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                  Role &amp; Title
+                </p>
+                <p className="font-body text-body-sm mt-0.5">{currentUser.title}</p>
+              </div>
+              <div>
+                <p className="font-label text-label-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                  Hub Location
+                </p>
+                <p className="font-body text-body-sm mt-0.5">{company.hub_city}</p>
+              </div>
+            </div>
+          </article>
+
+          {/* Right Column (8 cols): Company Workspace & GST Configuration */}
+          <article className="xl:col-span-8 rounded-lg bg-light-surface-container-lowest/80 dark:bg-dark-surface-container/80 border border-light-outline-variant dark:border-dark-outline-variant p-gutter-xl">
           <div className="mb-gutter-lg">
             <h2 className="font-headline text-headline-sm">
               Company Workspace &amp; GST Configuration
@@ -273,7 +367,8 @@ export const IntegrationsSettingsView: React.FC<IntegrationsSettingsViewProps> =
               </button>
             </div>
           </form>
-        </article>
+          </article>
+        </div>
       )}
     </section>
   );

@@ -106,6 +106,9 @@ CREATE TABLE IF NOT EXISTS public.bookings (
   customer_gstin TEXT,
   origin TEXT NOT NULL,
   destination TEXT NOT NULL,
+  trip_start_date DATE NOT NULL DEFAULT CURRENT_DATE,
+  expected_return_date DATE,
+  estimated_km NUMERIC(10, 2) NOT NULL DEFAULT 0,
   pickup_eta TIMESTAMPTZ,
   vehicle_id UUID REFERENCES public.vehicles(id) ON DELETE SET NULL,
   driver_id UUID REFERENCES public.drivers(id) ON DELETE SET NULL,
@@ -163,6 +166,7 @@ CREATE TABLE IF NOT EXISTS public.invoices (
   sgst NUMERIC(12, 2) NOT NULL DEFAULT 0,
   igst NUMERIC(12, 2) NOT NULL DEFAULT 0,
   total_amount NUMERIC(12, 2) NOT NULL DEFAULT 0,
+  paid_amount NUMERIC(12, 2) NOT NULL DEFAULT 0,
   payment_status TEXT NOT NULL DEFAULT 'partial' CHECK (payment_status IN ('paid', 'partial', 'overdue')),
   issued_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   CONSTRAINT uq_invoices_company_number UNIQUE (company_id, invoice_number)
@@ -226,6 +230,17 @@ CREATE TABLE IF NOT EXISTS public.company_onboarding_requests (
   created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   CONSTRAINT uq_onboarding_owner_user UNIQUE (owner_user_id)
+);
+
+-- 1.15 Hubs (Company Origin / Destination Hubs)
+CREATE TABLE IF NOT EXISTS public.hubs (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  company_id UUID NOT NULL REFERENCES public.companies(id) ON DELETE CASCADE,
+  name TEXT NOT NULL,
+  city TEXT NOT NULL,
+  address TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  CONSTRAINT uq_hubs_company_name UNIQUE (company_id, name)
 );
 
 -- =============================================================================
@@ -508,6 +523,7 @@ ALTER TABLE public.integrations ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.platform_admins ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.company_onboarding_requests ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.platform_audit_logs ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.hubs ENABLE ROW LEVEL SECURITY;
 
 -- 3.1 companies
 CREATE POLICY "companies_select_own"
@@ -688,6 +704,21 @@ CREATE POLICY "bookings_driver_select_own"
     AND driver_id = public.get_my_driver_id()
   );
 
+CREATE POLICY "bookings_driver_update_own"
+  ON public.bookings
+  FOR UPDATE
+  TO authenticated
+  USING (
+    company_id = public.get_my_company_id()
+    AND public.get_my_role() = 'driver'
+    AND driver_id = public.get_my_driver_id()
+  )
+  WITH CHECK (
+    company_id = public.get_my_company_id()
+    AND public.get_my_role() = 'driver'
+    AND driver_id = public.get_my_driver_id()
+  );
+
 -- 3.8 duty_logs
 CREATE POLICY "duty_logs_office_all"
   ON public.duty_logs
@@ -827,6 +858,26 @@ CREATE POLICY "audit_logs_super_admin_insert"
   TO authenticated
   WITH CHECK (public.is_platform_admin());
 
+-- 3.15 hubs
+CREATE POLICY "hubs_office_all"
+  ON public.hubs
+  FOR ALL
+  TO authenticated
+  USING (
+    company_id = public.get_my_company_id()
+    AND public.get_my_role() IN ('admin', 'dispatcher', 'accountant')
+  )
+  WITH CHECK (
+    company_id = public.get_my_company_id()
+    AND public.get_my_role() IN ('admin', 'dispatcher', 'accountant')
+  );
+
+CREATE POLICY "hubs_driver_select"
+  ON public.hubs
+  FOR SELECT
+  TO authenticated
+  USING (company_id = public.get_my_company_id());
+
 -- =============================================================================
 -- 4. PERFORMANCE INDEXES
 -- =============================================================================
@@ -891,6 +942,7 @@ CREATE INDEX IF NOT EXISTS idx_integrations_company_id ON public.integrations (c
 CREATE INDEX IF NOT EXISTS idx_onboarding_owner_user_id ON public.company_onboarding_requests (owner_user_id);
 CREATE INDEX IF NOT EXISTS idx_onboarding_approval_status ON public.company_onboarding_requests (approval_status);
 CREATE INDEX IF NOT EXISTS idx_onboarding_created_at ON public.company_onboarding_requests (created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_hubs_company_id ON public.hubs (company_id);
 
 -- =============================================================================
 -- 5. ROLE PRIVILEGES (Required for PostgREST / Supabase Client & Admin Access)

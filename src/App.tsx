@@ -7,6 +7,7 @@ import { BookingsTripsView } from './components/views/BookingsTripsView';
 import { DriversAttendanceView } from './components/views/DriversAttendanceView';
 import { DriverPortalView } from './components/views/DriverPortalView';
 import { FleetView } from './components/views/FleetView';
+import { HubsView } from './components/views/HubsView';
 import { IntegrationsSettingsView } from './components/views/IntegrationsSettingsView';
 import { LandingPageView } from './components/views/LandingPageView';
 import { LeadsView } from './components/views/LeadsView';
@@ -21,19 +22,22 @@ import {
   mapDriverStepToOfficeStatus,
 } from './services/fleetService';
 import { supabase } from './lib/supabase';
+import { printInvoiceReceiptPdf } from './utils/printInvoicePdf';
 import {
   EMPTY_FLEET_STATE,
   createBookingWithInvoiceDb,
   createDriverViaAdminApi,
+  createHubDb,
   createLeadDb,
   createVehicleDb,
+  deleteHubDb,
   insertDutyLogDb,
   insertFuelLogDb,
   loadWorkspaceState,
-  markInvoicePaidDb,
   mapUiStepToDispatchStatus,
   mapUiTripStatusToDispatchStatus,
   recordBookingAdvanceDb,
+  recordInvoicePaymentDb,
   renewVehicleDocDb,
   resetDriverPasswordViaAdminApi,
   resolveAuthContext,
@@ -265,6 +269,17 @@ function parsePathname(pathname: string): ParsedRoute {
       driverRoute: '/driver/home',
     };
   }
+  if (clean === '/office/hubs') {
+    return {
+      area: 'office',
+      officeView: 'hubs',
+      bookingTab: 'create',
+      driverTab: 'directory',
+      logsTab: 'duty',
+      integrationsTab: 'integrations',
+      driverRoute: '/driver/home',
+    };
+  }
   if (clean === '/office/drivers') {
     return {
       area: 'office',
@@ -381,6 +396,7 @@ const VIEW_TITLES: Record<OfficeViewId, string> = {
   leads: 'Leads',
   'bookings-trips': 'Bookings & Trips',
   'fleet-management': 'Fleet & Vehicles',
+  hubs: 'Hubs & Areas',
   'drivers-attendance': 'Drivers & Attendance',
   'logs-billing': 'Logs & Billing',
   'reports-analytics': 'Reports & Analytics',
@@ -771,6 +787,9 @@ export default function App() {
   const handleCreateBooking = async (payload: {
     origin: string;
     destination: string;
+    tripStartDate: string;
+    expectedReturnDate: string;
+    estimatedKm: number;
     vehicleReg: string;
     vehicleType: string;
     driverId: string;
@@ -780,6 +799,8 @@ export default function App() {
     gstin: string;
     baseFreight: number;
     fastagToll: number;
+    advancePaid: number;
+    driverBatta: number;
     gstType: 'intra' | 'inter';
   }) => {
     try {
@@ -797,7 +818,7 @@ export default function App() {
       }));
       setBookingPrefill(null);
       navigateRoute('/office/bookings/queue');
-      showToast(`Dispatched ${trip.bookingCode} & generated ${invoice.invoiceNumber}`);
+      showToast(`Created ${trip.bookingCode} (Loading) & invoice ${invoice.invoiceNumber}`);
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Failed to create booking.');
     }
@@ -894,7 +915,9 @@ export default function App() {
     licenseNumber: string;
     licenseExpiry: string;
     bankDetails: string;
+    salaryType: 'monthly' | 'trip_based';
     salaryPackage: string;
+    baseSalary: number;
     assignedVehicle: string;
     corridorOrHub: string;
   }) => {
@@ -978,6 +1001,7 @@ export default function App() {
     vehicleReg: string;
     liters: number;
     fuelCost: number;
+    odometerKm: number;
     distanceCovered: number;
   }) => {
     const fallbackDriverId = state.drivers[0]?.id;
@@ -994,6 +1018,7 @@ export default function App() {
           vehicleReg: payload.vehicleReg,
           liters: payload.liters,
           fuelCost: payload.fuelCost,
+          odometerKm: payload.odometerKm,
           distanceCovered: payload.distanceCovered,
         }
       );
@@ -1036,18 +1061,68 @@ export default function App() {
     }
   };
 
-  const handleMarkInvoicePaid = async (invoiceId: string) => {
+  const handleRecordInvoicePayment = async (
+    invoiceId: string,
+    paymentAmount: number
+  ) => {
+    const target = state.invoices.find((inv) => inv.id === invoiceId);
+    if (!target) return;
+    const nextPaid = Math.min(
+      target.total,
+      (target.paidAmount || 0) + Math.max(0, paymentAmount)
+    );
     try {
-      await markInvoicePaidDb(state.company.company_id, invoiceId);
+      const res = await recordInvoicePaymentDb(
+        state.company.company_id,
+        invoiceId,
+        nextPaid,
+        target.total
+      );
       setState((prev) => ({
         ...prev,
         invoices: prev.invoices.map((inv) =>
-          inv.id === invoiceId ? { ...inv, status: 'Paid' } : inv
+          inv.id === invoiceId
+            ? { ...inv, paidAmount: res.paidAmount, status: res.status }
+            : inv
         ),
       }));
-      showToast('Invoice marked as Paid');
+      showToast(
+        res.status === 'Paid'
+          ? 'Invoice marked as Paid'
+          : `Partial payment recorded (${res.paidAmount.toLocaleString('en-IN')})`
+      );
     } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Failed to mark invoice paid.');
+      showToast(err instanceof Error ? err.message : 'Failed to record invoice payment.');
+    }
+  };
+
+  const handleAddHub = async (payload: {
+    name: string;
+    city: string;
+    address: string;
+  }) => {
+    try {
+      const saved = await createHubDb(state.company.company_id, payload);
+      setState((prev) => ({
+        ...prev,
+        hubs: [saved, ...prev.hubs],
+      }));
+      showToast(`Hub added: ${saved.name}`);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Failed to add hub.');
+    }
+  };
+
+  const handleDeleteHub = async (hubId: string) => {
+    try {
+      await deleteHubDb(state.company.company_id, hubId);
+      setState((prev) => ({
+        ...prev,
+        hubs: prev.hubs.filter((h) => h.id !== hubId),
+      }));
+      showToast('Hub removed');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Failed to delete hub.');
     }
   };
 
@@ -1109,26 +1184,44 @@ export default function App() {
     showToast('Exported Tally / Zoho GSTR-1 CSV ledger');
   };
 
-  const handleResolveExpiryAlert = (alertId: string) => {
-    setState((prev) => {
-      const target = prev.expiryAlerts.find((a) => a.id === alertId);
-      return {
-        ...prev,
-        expiryAlerts: prev.expiryAlerts.filter((a) => a.id !== alertId),
-        vehicles: target
-          ? prev.vehicles.map((v) =>
-              v.regNumber === target.subject
-                ? {
-                    ...v,
-                    status: 'Active',
-                    complianceNote: 'Renewed • All docs valid till Dec 2027',
-                  }
-                : v
-            )
-          : prev.vehicles,
-      };
-    });
-    showToast('Compliance alert cleared');
+  const handleResolveExpiryAlert = async (alertId: string) => {
+    const target = state.expiryAlerts.find((a) => a.id === alertId);
+    const vehicle =
+      target && !target.isDriver
+        ? state.vehicles.find((v) => v.regNumber === target.subject)
+        : undefined;
+
+    try {
+      if (vehicle) {
+        const { fcExpiry, permitExpiry } = await renewVehicleDocDb(
+          state.company.company_id,
+          vehicle.id
+        );
+        setState((prev) => ({
+          ...prev,
+          expiryAlerts: prev.expiryAlerts.filter((a) => a.id !== alertId),
+          vehicles: prev.vehicles.map((v) =>
+            v.id === vehicle.id
+              ? {
+                  ...v,
+                  status: 'Active',
+                  complianceNote: `Renewed • Valid till ${fcExpiry}`,
+                  fcExpiry,
+                  permitExpiry,
+                }
+              : v
+          ),
+        }));
+      } else {
+        setState((prev) => ({
+          ...prev,
+          expiryAlerts: prev.expiryAlerts.filter((a) => a.id !== alertId),
+        }));
+      }
+      showToast('Compliance alert cleared');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Failed to renew compliance.');
+    }
   };
 
   // ==================== DRIVER PORTAL MUTATIONS ====================
@@ -1507,7 +1600,7 @@ export default function App() {
   const topbarTitle =
     parsed.officeView === 'integrations-settings' &&
     parsed.integrationsTab === 'settings'
-      ? 'Company Settings'
+      ? 'Profile & Settings'
       : VIEW_TITLES[parsed.officeView];
 
   return (
@@ -1535,15 +1628,19 @@ export default function App() {
           title={topbarTitle}
           company={state.company}
           currentUser={currentUser}
-          isDark={isDark}
           onOpenMobileSidebar={() => setIsMobileSidebarOpen(true)}
-          onToggleTheme={handleToggleTheme}
           onNewBooking={() => navigateRoute('/office/bookings/new')}
           onNavigateRoute={navigateRoute}
           onLogout={handleLogout}
         />
 
         <main className="flex-1 p-gutter-lg pb-24 lg:p-page-margin max-w-[1440px] w-full mx-auto">
+          {isWorkspaceLoading && (
+            <div className="mb-gutter-md px-gutter-md py-gutter-xs rounded-md bg-light-surface-container dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant font-label text-label-sm text-light-on-surface-variant dark:text-dark-on-surface-variant flex items-center gap-2">
+              <span className="inline-block w-2 h-2 rounded-full bg-light-primary dark:bg-dark-primary animate-pulse" />
+              Syncing workspace data...
+            </div>
+          )}
           <div className="flex flex-col gap-gutter-xl">
             {parsed.officeView === 'office-dashboard' && (
               <OfficeDashboardView
@@ -1575,6 +1672,7 @@ export default function App() {
                 selectedBookingId={parsed.bookingId || state.selectedBookingId}
                 vehicles={state.vehicles}
                 drivers={state.drivers}
+                hubs={state.hubs}
                 prefillDraft={bookingPrefill}
                 onNavigateOffice={(path) => navigateRoute(path)}
                 onCreateBooking={handleCreateBooking}
@@ -1590,6 +1688,14 @@ export default function App() {
                 onSelectVehicle={(vehicleId) =>
                   setBottomSheet({ type: 'vehicle-detail', vehicleId })
                 }
+              />
+            )}
+
+            {parsed.officeView === 'hubs' && (
+              <HubsView
+                hubs={state.hubs}
+                onAddHub={handleAddHub}
+                onDeleteHub={handleDeleteHub}
               />
             )}
 
@@ -1622,6 +1728,9 @@ export default function App() {
                 onOpenInvoicePreview={(invoiceId) =>
                   setBottomSheet({ type: 'invoice-preview', invoiceId })
                 }
+                onPrintInvoicePdf={(inv) =>
+                  printInvoiceReceiptPdf(inv, state.company)
+                }
               />
             )}
 
@@ -1638,8 +1747,11 @@ export default function App() {
                 activeTab={parsed.integrationsTab}
                 integrations={state.integrations}
                 company={state.company}
+                currentUser={currentUser}
+                isDark={isDark}
                 invoices={state.invoices}
                 onNavigateOffice={(path) => navigateRoute(path)}
+                onToggleTheme={handleToggleTheme}
                 onToggleIntegration={handleToggleIntegration}
                 onConfigureIntegration={(integrationId) =>
                   setBottomSheet({
@@ -1666,7 +1778,7 @@ export default function App() {
         state={state}
         onClose={() => setBottomSheet({ type: 'closed' })}
         onUpdateTripStatus={handleUpdateTripStatus}
-        onMarkInvoicePaid={handleMarkInvoicePaid}
+        onRecordInvoicePayment={handleRecordInvoicePayment}
         onAddFuelLog={handleAddFuelLog}
         onUpdateOdometer={handleUpdateOdometer}
         onAddLead={handleAddLead}

@@ -46,6 +46,7 @@ export const DESTINATION_HUBS = [
 ];
 
 export const INITIAL_FLEET_STATE: FleetAppState = {
+  hubs: [],
   company: {
     company_id: DEFAULT_COMPANY_ID,
     name: 'AarFleet Logistics Pvt. Ltd.',

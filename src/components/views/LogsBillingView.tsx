@@ -18,6 +18,7 @@ interface LogsBillingViewProps {
   onOpenFuelEntry: () => void;
   onOpenOdometerModal: (vehicleReg?: string) => void;
   onOpenInvoicePreview: (invoiceId: string) => void;
+  onPrintInvoicePdf?: (invoice: GstInvoice) => void;
 }
 
 function invoiceStatusBadge(status: InvoiceStatus): string {
@@ -41,6 +42,7 @@ export const LogsBillingView: React.FC<LogsBillingViewProps> = ({
   onOpenFuelEntry,
   onOpenOdometerModal,
   onOpenInvoicePreview,
+  onPrintInvoicePdf,
 }) => {
   const [invoiceFilter, setInvoiceFilter] = useState<'All' | InvoiceStatus>('All');
 
@@ -139,38 +141,53 @@ export const LogsBillingView: React.FC<LogsBillingViewProps> = ({
                 </tr>
               </thead>
               <tbody className="divide-y divide-light-outline-variant dark:divide-dark-outline-variant">
-                {dutyLogs.map((log) => (
-                  <tr
-                    key={log.id}
-                    onClick={() => onOpenOdometerModal(log.vehicleReg)}
-                    className="cursor-pointer hover:bg-light-surface-container-low dark:hover:bg-dark-surface-container-high transition-colors duration-state-change"
-                  >
-                    <td className="py-gutter-md pr-gutter-md">
-                      <span className="font-mono text-mono-sm block whitespace-nowrap">
-                        {log.vehicleReg}
-                      </span>
-                      {log.loggedAt && (
-                        <span className="font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
-                          {log.loggedAt}
+                {dutyLogs.map((log) => {
+                  const isCompleted = log.status === 'Completed';
+                  return (
+                    <tr
+                      key={log.id}
+                      onClick={() => {
+                        if (!isCompleted) onOpenOdometerModal(log.vehicleReg);
+                      }}
+                      className={
+                        isCompleted
+                          ? 'opacity-90'
+                          : 'cursor-pointer hover:bg-light-surface-container-low dark:hover:bg-dark-surface-container-high transition-colors duration-state-change'
+                      }
+                    >
+                      <td className="py-gutter-md pr-gutter-md">
+                        <span className="font-mono text-mono-sm block whitespace-nowrap">
+                          {log.vehicleReg}
                         </span>
-                      )}
-                    </td>
-                    <td className="py-gutter-md tabular-nums whitespace-nowrap pr-gutter-md">
-                      {formatKm(log.startKm)}
-                    </td>
-                    <td className="py-gutter-md tabular-nums whitespace-nowrap pr-gutter-md">
-                      {formatKm(log.endKm)}
-                    </td>
-                    <td className="py-gutter-md tabular-nums font-title whitespace-nowrap pr-gutter-md">
-                      {formatKm(Math.max(0, log.endKm - log.startKm))}
-                    </td>
-                    <td className="py-gutter-md text-right">
-                      <span className="px-gutter-md py-gutter-xs rounded-full bg-light-success-container dark:bg-dark-success-container text-light-on-success-container dark:text-dark-on-success-container font-label text-label-sm whitespace-nowrap">
-                        {log.status}
-                      </span>
-                    </td>
-                  </tr>
-                ))}
+                        {log.loggedAt && (
+                          <span className="font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                            {log.loggedAt}
+                          </span>
+                        )}
+                      </td>
+                      <td className="py-gutter-md tabular-nums whitespace-nowrap pr-gutter-md">
+                        {formatKm(log.startKm)}
+                      </td>
+                      <td className="py-gutter-md tabular-nums whitespace-nowrap pr-gutter-md">
+                        {formatKm(log.endKm)}
+                      </td>
+                      <td className="py-gutter-md tabular-nums font-title whitespace-nowrap pr-gutter-md">
+                        {formatKm(Math.max(0, log.endKm - log.startKm))}
+                      </td>
+                      <td className="py-gutter-md text-right">
+                        <span
+                          className={`px-gutter-md py-gutter-xs rounded-full font-label text-label-sm whitespace-nowrap ${
+                            isCompleted
+                              ? 'bg-light-success-container dark:bg-dark-success-container text-light-on-success-container dark:text-dark-on-success-container'
+                              : 'bg-light-warning-container dark:bg-dark-warning-container text-light-on-warning-container dark:text-dark-on-warning-container'
+                          }`}
+                        >
+                          {log.status}
+                        </span>
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>
@@ -292,43 +309,79 @@ export const LogsBillingView: React.FC<LogsBillingViewProps> = ({
                   <th className="pb-gutter-sm font-label text-label-md text-light-on-surface-variant dark:text-dark-on-surface-variant">
                     Total
                   </th>
+                  <th className="pb-gutter-sm font-label text-label-md text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                    Paid / Balance
+                  </th>
                   <th className="pb-gutter-sm font-label text-label-md text-light-on-surface-variant dark:text-dark-on-surface-variant text-right">
-                    Status
+                    Status &amp; Receipt
                   </th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-light-outline-variant dark:divide-dark-outline-variant">
-                {filteredInvoices.map((inv) => (
-                  <tr
-                    key={inv.id}
-                    onClick={() => onOpenInvoicePreview(inv.id)}
-                    className="cursor-pointer hover:bg-light-surface-container-low dark:hover:bg-dark-surface-container-high transition-colors duration-state-change"
-                  >
-                    <td className="py-gutter-md font-mono text-mono-sm whitespace-nowrap pr-gutter-md">
-                      {inv.invoiceNumber}
-                    </td>
-                    <td className="py-gutter-md font-body text-body-md pr-gutter-md">
-                      {inv.customer}
-                    </td>
-                    <td className="py-gutter-md font-body text-body-sm pr-gutter-md">
-                      {inv.gstType === 'intra'
-                        ? `CGST ${formatINR(inv.cgst)} + SGST ${formatINR(inv.sgst)}`
-                        : `IGST ${formatINR(inv.igst)}`}
-                    </td>
-                    <td className="py-gutter-md tabular-nums font-title whitespace-nowrap pr-gutter-md">
-                      {formatINR(inv.total)}
-                    </td>
-                    <td className="py-gutter-md text-right">
-                      <span
-                        className={`px-gutter-md py-gutter-xs rounded-full font-label text-label-sm whitespace-nowrap ${invoiceStatusBadge(
-                          inv.status
-                        )}`}
-                      >
-                        {inv.status}
-                      </span>
-                    </td>
-                  </tr>
-                ))}
+                {filteredInvoices.map((inv) => {
+                  const paid = inv.paidAmount || 0;
+                  const balance = Math.max(0, inv.total - paid);
+                  const displayStatus =
+                    inv.status === 'Paid'
+                      ? 'Paid'
+                      : paid > 0
+                        ? 'Partial'
+                        : inv.status;
+                  return (
+                    <tr
+                      key={inv.id}
+                      onClick={() => onOpenInvoicePreview(inv.id)}
+                      className="cursor-pointer hover:bg-light-surface-container-low dark:hover:bg-dark-surface-container-high transition-colors duration-state-change"
+                    >
+                      <td className="py-gutter-md font-mono text-mono-sm whitespace-nowrap pr-gutter-md">
+                        {inv.invoiceNumber}
+                      </td>
+                      <td className="py-gutter-md font-body text-body-md pr-gutter-md">
+                        {inv.customer}
+                      </td>
+                      <td className="py-gutter-md font-body text-body-sm pr-gutter-md">
+                        {inv.gstType === 'intra'
+                          ? `CGST ${formatINR(inv.cgst)} + SGST ${formatINR(inv.sgst)}`
+                          : `IGST ${formatINR(inv.igst)}`}
+                      </td>
+                      <td className="py-gutter-md tabular-nums font-title whitespace-nowrap pr-gutter-md">
+                        {formatINR(inv.total)}
+                      </td>
+                      <td className="py-gutter-md tabular-nums text-body-sm whitespace-nowrap pr-gutter-md">
+                        <span className="block text-light-success dark:text-dark-success">
+                          Paid: {formatINR(paid)}
+                        </span>
+                        <span className="block text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                          Due: {formatINR(balance)}
+                        </span>
+                      </td>
+                      <td className="py-gutter-md text-right">
+                        <div className="inline-flex items-center gap-gutter-xs">
+                          <span
+                            className={`px-gutter-md py-gutter-xs rounded-full font-label text-label-sm whitespace-nowrap ${invoiceStatusBadge(
+                              inv.status
+                            )}`}
+                          >
+                            {displayStatus}
+                          </span>
+                          {onPrintInvoicePdf && (
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                onPrintInvoicePdf(inv);
+                              }}
+                              title="Download / Print PDF Receipt"
+                              className="px-2 py-1 rounded-md border border-light-outline-variant dark:border-dark-outline-variant font-label text-[11px] hover:bg-light-surface-container dark:hover:bg-dark-surface-container whitespace-nowrap"
+                            >
+                              PDF
+                            </button>
+                          )}
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>

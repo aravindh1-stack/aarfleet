@@ -16,6 +16,7 @@ import type {
   FuelLog,
   GeneratedCredentialsPayload,
   GstInvoice,
+  HubItem,
   IntegrationItem,
   InvoiceStatus,
   LeadItem,
@@ -33,7 +34,7 @@ import type {
 export const EMPTY_COMPANY: CompanyWorkspace = {
   company_id: '',
   name: 'AarFleet Workspace',
-  hub_city: 'Chennai Central Hub',
+  hub_city: '',
   gstin: '',
   state_code: '33',
   invoice_prefix: 'INV-',
@@ -55,6 +56,7 @@ export const EMPTY_FLEET_STATE: FleetAppState = {
   fuelLogs: [],
   invoices: [],
   integrations: [],
+  hubs: [],
   expiryAlerts: [],
   activeDriverId: '',
 };
@@ -691,7 +693,7 @@ export async function loadWorkspaceState(user: AuthUser): Promise<FleetAppState>
   const company: CompanyWorkspace = {
     company_id: companyRow.id,
     name: companyRow.name,
-    hub_city: companyRow.address || 'Chennai Central Hub',
+    hub_city: companyRow.address || '',
     gstin: companyRow.gstin || '',
     state_code: companyRow.state_code || '33',
     invoice_prefix: companyRow.invoice_prefix || 'INV-',
@@ -763,7 +765,9 @@ export async function loadWorkspaceState(user: AuthUser): Promise<FleetAppState>
         vehicleType: veh?.vehicle_type || 'Commercial Truck',
         origin: b.origin,
         destination: b.destination,
-        distanceKm: 0,
+        tripStartDate: b.trip_start_date || undefined,
+        expectedReturnDate: b.expected_return_date || undefined,
+        distanceKm: Number(b.estimated_km || 0),
         driverId: b.driver_id || '',
         driverName: drv?.name || user.name,
         driverPhone: drv?.mobile || user.phone,
@@ -826,7 +830,7 @@ export async function loadWorkspaceState(user: AuthUser): Promise<FleetAppState>
   }
 
   // Office Roles (admin, dispatcher, accountant)
-  const [vehRes, drvRes, attRes, leadRes, bkgRes, dutyRes, fuelRes, invRes, intRes] =
+  const [vehRes, drvRes, attRes, leadRes, bkgRes, dutyRes, fuelRes, invRes, intRes, hubsRes] =
     await Promise.all([
       client.from('vehicles').select('*').eq('company_id', user.company_id).order('created_at', { ascending: false }),
       client.from('drivers').select('*').eq('company_id', user.company_id).order('created_at', { ascending: false }),
@@ -837,6 +841,7 @@ export async function loadWorkspaceState(user: AuthUser): Promise<FleetAppState>
       client.from('fuel_logs').select('*').eq('company_id', user.company_id).order('filled_at', { ascending: false }),
       client.from('invoices').select('*').eq('company_id', user.company_id).order('issued_at', { ascending: false }),
       client.from('integrations').select('*').eq('company_id', user.company_id),
+      client.from('hubs').select('*').eq('company_id', user.company_id).order('created_at', { ascending: false }),
     ]);
 
   const rawVehicles = vehRes.data || [];
@@ -947,7 +952,9 @@ export async function loadWorkspaceState(user: AuthUser): Promise<FleetAppState>
       vehicleType: veh?.vehicle_type || 'Commercial Truck',
       origin: b.origin,
       destination: b.destination,
-      distanceKm: 0,
+      tripStartDate: b.trip_start_date || undefined,
+      expectedReturnDate: b.expected_return_date || undefined,
+      distanceKm: Number(b.estimated_km || 0),
       driverId: b.driver_id || '',
       driverName: drv?.name || 'Unassigned',
       driverPhone: drv?.mobile || '—',
@@ -1013,6 +1020,10 @@ export async function loadWorkspaceState(user: AuthUser): Promise<FleetAppState>
       sgst,
       igst,
       total: Number(inv.total_amount || 0),
+      paidAmount: Number(
+        inv.paid_amount ??
+          (inv.payment_status === 'paid' ? inv.total_amount || 0 : 0)
+      ),
       status: mapInvoiceStatusFromDb(inv.payment_status),
       issuedDate: formatDateShort(inv.issued_at),
     };
@@ -1052,6 +1063,14 @@ export async function loadWorkspaceState(user: AuthUser): Promise<FleetAppState>
     company.fc_alert_days
   );
 
+  const hubs: HubItem[] = (hubsRes.data || []).map((h) => ({
+    id: h.id,
+    company_id: h.company_id,
+    name: h.name,
+    city: h.city,
+    address: h.address || '',
+  }));
+
   return {
     company,
     officeAccounts: [],
@@ -1065,6 +1084,7 @@ export async function loadWorkspaceState(user: AuthUser): Promise<FleetAppState>
     fuelLogs,
     invoices,
     integrations,
+    hubs,
     expiryAlerts,
     activeDriverId: drivers[0]?.id || '',
   };
@@ -1129,6 +1149,9 @@ export async function createBookingWithInvoiceDb(
   payload: {
     origin: string;
     destination: string;
+    tripStartDate: string;
+    expectedReturnDate: string;
+    estimatedKm: number;
     vehicleReg: string;
     vehicleType: string;
     driverId: string;
@@ -1138,6 +1161,8 @@ export async function createBookingWithInvoiceDb(
     gstin: string;
     baseFreight: number;
     fastagToll: number;
+    advancePaid: number;
+    driverBatta: number;
     gstType: 'intra' | 'inter';
   }
 ): Promise<{ trip: BookingTrip; invoice: GstInvoice }> {
@@ -1155,7 +1180,8 @@ export async function createBookingWithInvoiceDb(
   const subtotal = payload.baseFreight + payload.fastagToll;
   const gstAmount = Math.round(subtotal * 0.12);
   const totalPayable = subtotal + gstAmount;
-  const advancePaid = Math.round(totalPayable * 0.3);
+  const advancePaid = Math.min(totalPayable, Math.max(0, payload.advancePaid || 0));
+  const driverBatta = Math.max(0, payload.driverBatta || 0);
   const bookingCode = `BK-${new Date().getFullYear()}-${String(1001 + existingCount.trips)}`;
 
   const { data: bkg, error: bkgErr } = await client
@@ -1167,13 +1193,16 @@ export async function createBookingWithInvoiceDb(
       customer_gstin: payload.gstin || null,
       origin: payload.origin,
       destination: payload.destination,
+      trip_start_date: payload.tripStartDate || new Date().toISOString().slice(0, 10),
+      expected_return_date: payload.expectedReturnDate || null,
+      estimated_km: Math.max(0, payload.estimatedKm || 0),
       vehicle_id: vehRow?.id || null,
       driver_id: payload.driverId || null,
       freight_amount: payload.baseFreight,
       toll_amount: payload.fastagToll,
-      driver_batta: 1100,
+      driver_batta: driverBatta,
       advance_paid: advancePaid,
-      dispatch_status: 'assigned',
+      dispatch_status: 'loading',
     })
     .select('*')
     .single();
@@ -1216,14 +1245,16 @@ export async function createBookingWithInvoiceDb(
     vehicleType: payload.vehicleType,
     origin: payload.origin,
     destination: payload.destination,
-    distanceKm: 0,
+    tripStartDate: bkg.trip_start_date || payload.tripStartDate,
+    expectedReturnDate: bkg.expected_return_date || payload.expectedReturnDate,
+    distanceKm: Math.max(0, payload.estimatedKm || 0),
     driverId: payload.driverId,
     driverName: payload.driverName,
     driverPhone: payload.driverPhone,
     dispatchPhone: '+91 44 2681 9400',
     eta: 'Scheduled',
-    status: 'Dispatched',
-    driverStep: 'Accepted',
+    status: 'Loading at Dock 3',
+    driverStep: 'Loading',
     cargoSummary: 'Commercial Freight Dispatch',
     consignee: payload.consignee,
     gstin: payload.gstin,
@@ -1233,10 +1264,10 @@ export async function createBookingWithInvoiceDb(
     gstAmount,
     totalPayable,
     advancePaid,
-    driverBatta: 1100,
+    driverBatta,
     battaStatus: 'Pending',
-    telemetryNote: `Dispatched from ${payload.origin} Hub`,
-    nextPickup: `${payload.destination} Depot`,
+    telemetryNote: `Loading at ${payload.origin}`,
+    nextPickup: payload.destination,
   };
 
   const invoice: GstInvoice = {
@@ -1251,6 +1282,7 @@ export async function createBookingWithInvoiceDb(
     sgst,
     igst,
     total: totalPayable,
+    paidAmount: 0,
     status: 'Pending',
     issuedDate: formatDateShort(inv.issued_at),
   };
@@ -1264,13 +1296,23 @@ export async function updateBookingStatusDb(
   dispatchStatus: 'assigned' | 'en_route' | 'reached' | 'loading' | 'in_transit' | 'delivered'
 ): Promise<void> {
   const client = requireSupabase();
-  const { error } = await client
+  const { data: updated, error } = await client
     .from('bookings')
     .update({ dispatch_status: dispatchStatus })
     .eq('id', bookingId)
-    .eq('company_id', companyId);
+    .eq('company_id', companyId)
+    .select('vehicle_id')
+    .maybeSingle();
 
   if (error) throw new Error(error.message);
+
+  if (updated?.vehicle_id) {
+    await client
+      .from('vehicles')
+      .update({ status: dispatchStatus === 'delivered' ? 'idle' : 'on_trip' })
+      .eq('id', updated.vehicle_id)
+      .eq('company_id', companyId);
+  }
 }
 
 export async function recordBookingAdvanceDb(
@@ -1367,7 +1409,9 @@ export async function createDriverViaAdminApi(payload: {
   licenseNumber: string;
   licenseExpiry: string;
   bankDetails: string;
+  salaryType: 'monthly' | 'trip_based';
   salaryPackage: string;
+  baseSalary: number;
   assignedVehicle: string;
   corridorOrHub: string;
 }): Promise<{ driver: Driver; credentials: GeneratedCredentialsPayload }> {
@@ -1615,6 +1659,69 @@ export async function markInvoicePaidDb(companyId: string, invoiceId: string): P
     .from('invoices')
     .update({ payment_status: 'paid' })
     .eq('id', invoiceId)
+    .eq('company_id', companyId);
+
+  if (error) throw new Error(error.message);
+}
+
+export async function recordInvoicePaymentDb(
+  companyId: string,
+  invoiceId: string,
+  nextPaidAmount: number,
+  totalAmount: number
+): Promise<{ paidAmount: number; status: InvoiceStatus }> {
+  const client = requireSupabase();
+  const clampedPaid = Math.min(totalAmount, Math.max(0, nextPaidAmount));
+  const nextDbStatus = clampedPaid >= totalAmount ? 'paid' : 'partial';
+
+  const { error } = await client
+    .from('invoices')
+    .update({
+      paid_amount: clampedPaid,
+      payment_status: nextDbStatus,
+    })
+    .eq('id', invoiceId)
+    .eq('company_id', companyId);
+
+  if (error) throw new Error(error.message);
+  return {
+    paidAmount: clampedPaid,
+    status: nextDbStatus === 'paid' ? 'Paid' : 'Pending',
+  };
+}
+
+export async function createHubDb(
+  companyId: string,
+  payload: { name: string; city: string; address?: string }
+): Promise<HubItem> {
+  const client = requireSupabase();
+  const { data, error } = await client
+    .from('hubs')
+    .insert({
+      company_id: companyId,
+      name: payload.name.trim(),
+      city: payload.city.trim(),
+      address: payload.address?.trim() || null,
+    })
+    .select('*')
+    .single();
+
+  if (error || !data) throw new Error(error?.message || 'Failed to add hub.');
+  return {
+    id: data.id,
+    company_id: data.company_id,
+    name: data.name,
+    city: data.city,
+    address: data.address || '',
+  };
+}
+
+export async function deleteHubDb(companyId: string, hubId: string): Promise<void> {
+  const client = requireSupabase();
+  const { error } = await client
+    .from('hubs')
+    .delete()
+    .eq('id', hubId)
     .eq('company_id', companyId);
 
   if (error) throw new Error(error.message);

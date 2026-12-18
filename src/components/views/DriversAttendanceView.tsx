@@ -20,10 +20,12 @@ interface DriversAttendanceViewProps {
     licenseNumber: string;
     licenseExpiry: string;
     bankDetails: string;
+    salaryType: 'monthly' | 'trip_based';
     salaryPackage: string;
+    baseSalary: number;
     assignedVehicle: string;
     corridorOrHub: string;
-  }) => void;
+  }) => Promise<void>;
   onResetDriverPassword: (driverId: string) => void;
   onToggleDriverAccountStatus: (driverId: string) => void;
   onUpdateAttendanceStatus: (recordId: string, status: AttendanceStatus) => void;
@@ -55,18 +57,18 @@ export const DriversAttendanceView: React.FC<DriversAttendanceViewProps> = ({
   const [searchQuery, setSearchQuery] = useState('');
 
   // Controlled form state for Add New Driver (/office/drivers/new)
-  const [fullName, setFullName] = useState('Dhanasekar N.');
-  const [mobile, setMobile] = useState('+91 98401 55210');
-  const [email, setEmail] = useState('dhanasekar.n@driver.aarfleet.in');
-  const [licenseNumber, setLicenseNumber] = useState('TN34 20190031245');
-  const [licenseExpiry, setLicenseExpiry] = useState('2029-08-14');
-  const [bankDetails, setBankDetails] = useState('IOB 00420100029181 • IOBA0000042');
-  const [salaryPackage, setSalaryPackage] = useState('₹24,000 + ₹600/day');
+  const [fullName, setFullName] = useState('');
+  const [mobile, setMobile] = useState('');
+  const [email, setEmail] = useState('');
+  const [licenseNumber, setLicenseNumber] = useState('');
+  const [licenseExpiry, setLicenseExpiry] = useState('');
+  const [bankDetails, setBankDetails] = useState('');
+  const [salaryType, setSalaryType] = useState<'monthly' | 'trip_based'>('monthly');
+  const [monthlySalary, setMonthlySalary] = useState('');
   const [assignedVehicleOpt, setAssignedVehicleOpt] = useState(
-    vehicles[0]
-      ? `${vehicles[0].regNumber} — ${vehicles[0].type}`
-      : 'TN 34 CK 4821 — 32ft MXL Container'
+    vehicles[0] ? `${vehicles[0].regNumber} — ${vehicles[0].type}` : ''
   );
+  const [isSavingDriver, setIsSavingDriver] = useState(false);
 
   const tabClass = (active: boolean) =>
     `px-gutter-md py-gutter-xs rounded-sm font-label text-label-md transition-colors duration-state-change whitespace-nowrap shrink-0 ${
@@ -92,27 +94,42 @@ export const DriversAttendanceView: React.FC<DriversAttendanceViewProps> = ({
   const leaveCount = attendance.filter((a) => a.status === 'Leave').length;
   const absentCount = attendance.filter((a) => a.status === 'Absent').length;
 
-  const handleSaveDriver = (e: React.FormEvent) => {
+  const handleSaveDriver = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!fullName.trim()) return;
-    const regOnly = assignedVehicleOpt.split(' — ')[0];
-    onAddDriver({
-      name: fullName.trim(),
-      mobile: mobile.trim(),
-      email:
-        email.trim() ||
-        `${fullName.trim().toLowerCase().replace(/[^a-z0-9]/g, '.')}@driver.aarfleet.in`,
-      licenseNumber: licenseNumber.trim(),
-      licenseExpiry,
-      bankDetails: bankDetails.trim(),
-      salaryPackage: salaryPackage.trim(),
-      assignedVehicle: regOnly,
-      corridorOrHub: 'Chennai Central Hub',
-    });
-    setFullName('');
-    setMobile('+91 ');
-    setEmail('');
-    setLicenseNumber('TN');
+    if (!fullName.trim() || !mobile.trim() || !licenseNumber.trim()) return;
+    const regOnly = assignedVehicleOpt ? assignedVehicleOpt.split(' — ')[0] : '';
+    const numericSalary =
+      salaryType === 'monthly' ? Math.max(0, Number(monthlySalary || 0)) : 0;
+    const pkgLabel =
+      salaryType === 'trip_based'
+        ? 'Load (Trip) Based'
+        : `₹${numericSalary.toLocaleString('en-IN')}/mo`;
+
+    setIsSavingDriver(true);
+    try {
+      await onAddDriver({
+        name: fullName.trim(),
+        mobile: mobile.trim(),
+        email: email.trim(),
+        licenseNumber: licenseNumber.trim(),
+        licenseExpiry,
+        bankDetails: bankDetails.trim(),
+        salaryType,
+        salaryPackage: pkgLabel,
+        baseSalary: numericSalary,
+        assignedVehicle: regOnly,
+        corridorOrHub: '',
+      });
+      setFullName('');
+      setMobile('');
+      setEmail('');
+      setLicenseNumber('');
+      setLicenseExpiry('');
+      setBankDetails('');
+      setMonthlySalary('');
+    } finally {
+      setIsSavingDriver(false);
+    }
   };
 
   return (
@@ -151,7 +168,7 @@ export const DriversAttendanceView: React.FC<DriversAttendanceViewProps> = ({
           </button>
         </div>
         <span className="font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
-          {37 + drivers.length} Active HMV Drivers • Tamil Nadu
+          {drivers.length} Active HMV Drivers
         </span>
       </div>
 
@@ -260,7 +277,8 @@ export const DriversAttendanceView: React.FC<DriversAttendanceViewProps> = ({
 
       {/* Tab 2: Add New Driver (/office/drivers/new) */}
       {activeTab === 'add' && (
-        <article className="max-w-3xl rounded-lg bg-light-surface-container-lowest/80 dark:bg-dark-surface-container/80 border border-light-outline-variant dark:border-dark-outline-variant p-gutter-xl">
+        <div className="w-full grid grid-cols-1 xl:grid-cols-12 gap-gutter-lg items-start">
+          <article className="xl:col-span-8 rounded-lg bg-light-surface-container-lowest/80 dark:bg-dark-surface-container/80 border border-light-outline-variant dark:border-dark-outline-variant p-gutter-xl">
           <div className="mb-gutter-lg">
             <h2 className="font-headline text-headline-sm">
               Onboard New Driver &amp; Issue Portal Login
@@ -333,15 +351,35 @@ export const DriversAttendanceView: React.FC<DriversAttendanceViewProps> = ({
             </div>
             <div>
               <label className="block font-label text-label-md mb-gutter-xs">
-                Monthly Base Salary + Batta
+                Salary Mode
               </label>
-              <input
-                type="text"
-                value={salaryPackage}
-                onChange={(e) => setSalaryPackage(e.target.value)}
+              <select
+                value={salaryType}
+                onChange={(e) =>
+                  setSalaryType(e.target.value as 'monthly' | 'trip_based')
+                }
                 className="w-full rounded-md border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-low dark:bg-dark-surface-container-high px-gutter-md py-gutter-sm font-body text-body-md"
-              />
+              >
+                <option value="monthly">Monthly Salary</option>
+                <option value="trip_based">Load (Trip) Based</option>
+              </select>
             </div>
+            {salaryType === 'monthly' && (
+              <div>
+                <label className="block font-label text-label-md mb-gutter-xs">
+                  Monthly Base Salary (₹)
+                </label>
+                <input
+                  type="number"
+                  min={0}
+                  required
+                  placeholder="e.g. 24000"
+                  value={monthlySalary}
+                  onChange={(e) => setMonthlySalary(e.target.value)}
+                  className="w-full rounded-md border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-low dark:bg-dark-surface-container-high px-gutter-md py-gutter-sm font-body text-body-md tabular-nums"
+                />
+              </div>
+            )}
             <div className="md:col-span-2">
               <label className="block font-label text-label-md mb-gutter-xs">
                 Bank Account &amp; IFSC
@@ -362,6 +400,7 @@ export const DriversAttendanceView: React.FC<DriversAttendanceViewProps> = ({
                 onChange={(e) => setAssignedVehicleOpt(e.target.value)}
                 className="w-full rounded-md border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-low dark:bg-dark-surface-container-high px-gutter-md py-gutter-sm font-body text-body-md"
               >
+                <option value="">Unassigned (Assign later)</option>
                 {vehicles.map((v) => (
                   <option key={v.id} value={`${v.regNumber} — ${v.type}`}>
                     {v.regNumber} — {v.type}
@@ -372,13 +411,55 @@ export const DriversAttendanceView: React.FC<DriversAttendanceViewProps> = ({
             <div className="md:col-span-2 flex justify-end pt-gutter-sm">
               <button
                 type="submit"
-                className="px-gutter-xl py-gutter-sm rounded-md bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary font-label text-label-lg"
+                disabled={isSavingDriver}
+                className="px-gutter-xl py-gutter-sm rounded-md bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary font-label text-label-lg hover:opacity-90 disabled:opacity-60 transition-opacity"
               >
-                Save Driver &amp; Generate Credentials
+                {isSavingDriver
+                  ? 'Saving Driver & Generating Credentials...'
+                  : 'Save Driver & Generate Credentials'}
               </button>
             </div>
           </form>
         </article>
+
+          <aside className="xl:col-span-4 rounded-lg bg-light-surface-container-lowest/80 dark:bg-dark-surface-container/80 border border-light-outline-variant dark:border-dark-outline-variant p-gutter-xl flex flex-col gap-gutter-md">
+            <div className="flex items-center gap-2.5">
+              <span className="w-9 h-9 rounded-md bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary flex items-center justify-center">
+                <span className="material-symbols-outlined text-[18px]" aria-hidden="true">
+                  badge
+                </span>
+              </span>
+              <div>
+                <h3 className="font-title text-title-md">Auto-Credential Issuance</h3>
+                <p className="font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                  Instant Driver Portal login
+                </p>
+              </div>
+            </div>
+
+            <div className="flex flex-col gap-gutter-sm pt-gutter-sm border-t border-light-outline-variant dark:border-dark-outline-variant font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
+              <p>
+                <strong className="text-light-on-surface dark:text-dark-on-surface">
+                  1. Unique Username:
+                </strong>{' '}
+                Auto-generated from vehicle RTO code (e.g.{' '}
+                <span className="font-mono text-mono-sm">DRV-TN34-004</span>).
+              </p>
+              <p>
+                <strong className="text-light-on-surface dark:text-dark-on-surface">
+                  2. Temporary Password:
+                </strong>{' '}
+                8-character password shown once for Copy or WhatsApp Share.
+              </p>
+              <p>
+                <strong className="text-light-on-surface dark:text-dark-on-surface">
+                  3. Scoped Access:
+                </strong>{' '}
+                Driver can only view assigned trips, punch attendance, and log odometer/fuel.
+              </p>
+            </div>
+          </aside>
+        </div>
       )}
 
       {/* Tab 3: Driver Attendance (/office/drivers/attendance) */}

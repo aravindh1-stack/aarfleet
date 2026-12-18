@@ -148,6 +148,7 @@ export type OfficeViewId =
   | 'drivers-attendance'
   | 'logs-billing'
   | 'reports-analytics'
+  | 'hubs'
   | 'integrations-settings';
 
 export type BookingTab = 'create' | 'next' | 'details';
@@ -199,6 +200,8 @@ export interface BookingTrip {
   vehicleType: string;
   origin: string;
   destination: string;
+  tripStartDate?: string;
+  expectedReturnDate?: string;
   distanceKm: number;
   driverId: string;
   driverName: string;
@@ -313,8 +316,17 @@ export interface GstInvoice {
   sgst: number;
   igst: number;
   total: number;
+  paidAmount?: number;
   status: InvoiceStatus;
   issuedDate: string;
+}
+
+export interface HubItem {
+  id: string;
+  company_id: string;
+  name: string;
+  city: string;
+  address?: string;
 }
 
 export interface IntegrationItem {
@@ -388,6 +400,7 @@ export interface FleetAppState {
   fuelLogs: FuelLog[];
   invoices: GstInvoice[];
   integrations: IntegrationItem[];
+  hubs: HubItem[];
   expiryAlerts: ExpiryAlert[];
   activeDriverId: string;
 }

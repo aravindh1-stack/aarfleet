@@ -120,7 +120,7 @@ export const ReportsAnalyticsView: React.FC<ReportsAnalyticsViewProps> = ({
 
         <article className="rounded-lg bg-light-surface-container-lowest/80 dark:bg-dark-surface-container/80 border border-light-outline-variant dark:border-dark-outline-variant p-gutter-xl flex flex-col gap-gutter-md">
           <h2 className="font-headline text-headline-sm">
-            Top Tamil Nadu Routes &amp; Utilization
+            Top Corridor Routes &amp; Utilization
           </h2>
           <div className="flex flex-col gap-gutter-md">
             {routeUtilization.length === 0 ? (

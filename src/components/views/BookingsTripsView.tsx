@@ -8,6 +8,7 @@ import type {
   BookingTab,
   BookingTrip,
   Driver,
+  HubItem,
   TripStatus,
   Vehicle,
 } from '../../types/fleet';
@@ -18,6 +19,7 @@ interface BookingsTripsViewProps {
   selectedBookingId: string;
   vehicles: Vehicle[];
   drivers: Driver[];
+  hubs: HubItem[];
   prefillDraft?: {
     consignee: string;
     baseFreight: number;
@@ -26,6 +28,9 @@ interface BookingsTripsViewProps {
   onCreateBooking: (payload: {
     origin: string;
     destination: string;
+    tripStartDate: string;
+    expectedReturnDate: string;
+    estimatedKm: number;
     vehicleReg: string;
     vehicleType: string;
     driverId: string;
@@ -35,8 +40,10 @@ interface BookingsTripsViewProps {
     gstin: string;
     baseFreight: number;
     fastagToll: number;
+    advancePaid: number;
+    driverBatta: number;
     gstType: 'intra' | 'inter';
-  }) => void;
+  }) => Promise<void>;
   onUpdateTripStatus: (tripId: string, status: TripStatus) => void;
   onRecordAdvance: (tripId: string, additionalAdvance: number) => void;
 }
@@ -61,22 +68,91 @@ export const BookingsTripsView: React.FC<BookingsTripsViewProps> = ({
   selectedBookingId,
   vehicles,
   drivers,
+  hubs,
   prefillDraft,
   onNavigateOffice,
   onCreateBooking,
   onUpdateTripStatus,
   onRecordAdvance,
 }) => {
-  const [origin, setOrigin] = useState(ORIGIN_HUBS[0]);
-  const [destination, setDestination] = useState(DESTINATION_HUBS[0]);
-  const [vehicleReg, setVehicleReg] = useState(
-    vehicles[0]?.regNumber || 'TN 09 CK 4821'
+  const hubOptions =
+    hubs.length > 0
+      ? hubs.map((h) => `${h.name} (${h.city})`)
+      : ORIGIN_HUBS;
+
+  const [origin, setOrigin] = useState(hubOptions[0] || '');
+  const [destinationMode, setDestinationMode] = useState<'address' | 'hub'>('address');
+  const [destinationAddress, setDestinationAddress] = useState('');
+  const [destinationHub, setDestinationHub] = useState(
+    hubs.length > 0 ? `${hubs[0].name} (${hubs[0].city})` : DESTINATION_HUBS[0]
   );
-  const [driverId, setDriverId] = useState(drivers[0]?.id || 'drv-1');
-  const [consignee, setConsignee] = useState('Lakshmi Machine Works Ltd.');
-  const [gstin, setGstin] = useState('33AAACL1234F1Z5');
-  const [baseFreight, setBaseFreight] = useState(35000);
-  const [fastagToll, setFastagToll] = useState(2450);
+
+  useEffect(() => {
+    if (hubs.length > 0) {
+      const firstLabel = `${hubs[0].name} (${hubs[0].city})`;
+      setOrigin((prev) => (prev && hubOptions.includes(prev) ? prev : firstLabel));
+      setDestinationHub((prev) =>
+        prev && hubOptions.includes(prev) ? prev : firstLabel
+      );
+    }
+  }, [hubs]);
+  const todayStr = new Date().toISOString().slice(0, 10);
+  const [tripStartDate, setTripStartDate] = useState(todayStr);
+  const [expectedReturnDate, setExpectedReturnDate] = useState('');
+  const [estimatedKm, setEstimatedKm] = useState(0);
+  const [vehicleReg, setVehicleReg] = useState('');
+  const [driverId, setDriverId] = useState(drivers[0]?.id || '');
+  const [isCreatingBooking, setIsCreatingBooking] = useState(false);
+
+  const getVehicleAvailability = (reg: string, startDate: string) => {
+    const activeTrip = trips.find(
+      (t) => t.vehicleReg === reg && t.status !== 'Delivered'
+    );
+    if (!activeTrip) {
+      return { available: true, note: 'Available' };
+    }
+    if (
+      activeTrip.expectedReturnDate &&
+      startDate &&
+      startDate > activeTrip.expectedReturnDate
+    ) {
+      return {
+        available: true,
+        note: `Free after ${activeTrip.expectedReturnDate} (On trip now)`,
+      };
+    }
+    return {
+      available: false,
+      note: activeTrip.expectedReturnDate
+        ? `On Trip until ${activeTrip.expectedReturnDate}`
+        : `On Active Trip (${activeTrip.bookingCode})`,
+    };
+  };
+
+  useEffect(() => {
+    const nonGrounded = vehicles.filter((v) => v.status !== 'Grounded');
+    const currentAvail = vehicleReg
+      ? getVehicleAvailability(vehicleReg, tripStartDate).available
+      : false;
+    if (!currentAvail) {
+      const firstAvail = nonGrounded.find(
+        (v) => getVehicleAvailability(v.regNumber, tripStartDate).available
+      );
+      setVehicleReg(firstAvail?.regNumber || '');
+    }
+  }, [vehicles, trips, tripStartDate]);
+
+  useEffect(() => {
+    if (!driverId && drivers[0]?.id) {
+      setDriverId(drivers[0].id);
+    }
+  }, [drivers, driverId]);
+  const [consignee, setConsignee] = useState('');
+  const [gstin, setGstin] = useState('');
+  const [baseFreight, setBaseFreight] = useState(0);
+  const [fastagToll, setFastagToll] = useState(0);
+  const [advancePaid, setAdvancePaid] = useState(0);
+  const [driverBatta, setDriverBatta] = useState(0);
   const [gstType, setGstType] = useState<'intra' | 'inter'>('intra');
   const [advanceInput, setAdvanceInput] = useState('5000');
 
@@ -93,27 +169,40 @@ export const BookingsTripsView: React.FC<BookingsTripsViewProps> = ({
   const selectedTrip =
     trips.find((t) => t.id === selectedBookingId) || trips[0];
 
-  const handleDispatchSubmit = (e: React.FormEvent) => {
+  const handleDispatchSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     const matchedVeh = vehicles.find((v) => v.regNumber === vehicleReg);
-    const matchedDriver =
-      drivers.find((d) => d.id === driverId) || drivers[0];
+    const matchedDriver = drivers.find((d) => d.id === driverId);
     const shortOrigin = origin.split(' (')[0];
-    const shortDest = destination.split(' (')[0];
-    onCreateBooking({
-      origin: shortOrigin,
-      destination: shortDest,
-      vehicleReg,
-      vehicleType: matchedVeh?.type || '32ft MXL Container',
-      driverId: matchedDriver?.id || 'drv-1',
-      driverName: matchedDriver?.name || 'Murugan K.',
-      driverPhone: matchedDriver?.mobile || '+91 98402 44120',
-      consignee: consignee.trim() || 'Tamil Nadu Freight Client',
-      gstin: gstin.trim() || '33AAACL1234F1Z5',
-      baseFreight: Math.max(0, baseFreight),
-      fastagToll: Math.max(0, fastagToll),
-      gstType,
-    });
+    const resolvedDest =
+      destinationMode === 'hub'
+        ? destinationHub.split(' (')[0]
+        : destinationAddress.trim() || 'Address Delivery';
+
+    setIsCreatingBooking(true);
+    try {
+      await onCreateBooking({
+        origin: shortOrigin,
+        destination: resolvedDest,
+        tripStartDate,
+        expectedReturnDate,
+        estimatedKm: Math.max(0, estimatedKm),
+        vehicleReg,
+        vehicleType: matchedVeh?.type || 'Commercial Truck',
+        driverId: matchedDriver?.id || '',
+        driverName: matchedDriver?.name || 'Unassigned',
+        driverPhone: matchedDriver?.mobile || '—',
+        consignee: consignee.trim() || 'Freight Client',
+        gstin: gstin.trim(),
+        baseFreight: Math.max(0, baseFreight),
+        fastagToll: Math.max(0, fastagToll),
+        advancePaid: Math.max(0, advancePaid),
+        driverBatta: Math.max(0, driverBatta),
+        gstType,
+      });
+    } finally {
+      setIsCreatingBooking(false);
+    }
   };
 
   const tabClass = (active: boolean) =>
@@ -163,7 +252,7 @@ export const BookingsTripsView: React.FC<BookingsTripsViewProps> = ({
           </button>
         </div>
         <span className="font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
-          {13 + trips.length} Active Trips • Tamil Nadu Corridors
+          {trips.length} Active Trips
         </span>
       </div>
 
@@ -179,15 +268,24 @@ export const BookingsTripsView: React.FC<BookingsTripsViewProps> = ({
             </h2>
             <div className="grid grid-cols-1 md:grid-cols-2 gap-gutter-lg">
               <div>
-                <label className="block font-label text-label-md mb-gutter-xs">
-                  Origin Hub
-                </label>
+                <div className="flex items-center justify-between mb-gutter-xs">
+                  <label className="font-label text-label-md">
+                    Origin Hub
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() => onNavigateOffice('/office/hubs')}
+                    className="font-label text-[11px] underline underline-offset-2 text-light-on-surface-variant dark:text-dark-on-surface-variant hover:text-light-on-surface"
+                  >
+                    Manage Hubs
+                  </button>
+                </div>
                 <select
                   value={origin}
                   onChange={(e) => setOrigin(e.target.value)}
                   className="w-full rounded-md border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-low dark:bg-dark-surface-container-high px-gutter-md py-gutter-sm font-body text-body-md"
                 >
-                  {ORIGIN_HUBS.map((hub) => (
+                  {hubOptions.map((hub) => (
                     <option key={hub} value={hub}>
                       {hub}
                     </option>
@@ -195,37 +293,126 @@ export const BookingsTripsView: React.FC<BookingsTripsViewProps> = ({
                 </select>
               </div>
               <div>
+                <div className="flex items-center justify-between mb-gutter-xs">
+                  <label className="font-label text-label-md">
+                    {destinationMode === 'address'
+                      ? 'Address Delivery'
+                      : 'Destination Hub'}
+                  </label>
+                  <div className="inline-flex rounded-md border border-light-outline-variant dark:border-dark-outline-variant overflow-hidden text-[11px] font-label">
+                    <button
+                      type="button"
+                      onClick={() => setDestinationMode('address')}
+                      className={`px-2 py-0.5 transition-colors ${
+                        destinationMode === 'address'
+                          ? 'bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary'
+                          : 'bg-light-surface-container-low dark:bg-dark-surface-container'
+                      }`}
+                    >
+                      Address Delivery
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setDestinationMode('hub')}
+                      className={`px-2 py-0.5 transition-colors ${
+                        destinationMode === 'hub'
+                          ? 'bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary'
+                          : 'bg-light-surface-container-low dark:bg-dark-surface-container'
+                      }`}
+                    >
+                      Destination Hub
+                    </button>
+                  </div>
+                </div>
+                {destinationMode === 'address' ? (
+                  <input
+                    type="text"
+                    required
+                    placeholder="Enter delivery address (e.g. SIPCOT Phase II, Hosur)"
+                    value={destinationAddress}
+                    onChange={(e) => setDestinationAddress(e.target.value)}
+                    className="w-full rounded-md border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-low dark:bg-dark-surface-container-high px-gutter-md py-gutter-sm font-body text-body-md"
+                  />
+                ) : (
+                  <select
+                    value={destinationHub}
+                    onChange={(e) => setDestinationHub(e.target.value)}
+                    className="w-full rounded-md border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-low dark:bg-dark-surface-container-high px-gutter-md py-gutter-sm font-body text-body-md"
+                  >
+                    {(hubs.length > 0 ? hubOptions : DESTINATION_HUBS).map((hub) => (
+                      <option key={hub} value={hub}>
+                        {hub}
+                      </option>
+                    ))}
+                  </select>
+                )}
+              </div>
+              <div>
                 <label className="block font-label text-label-md mb-gutter-xs">
-                  Destination Hub
+                  Trip Start Date
                 </label>
-                <select
-                  value={destination}
-                  onChange={(e) => setDestination(e.target.value)}
+                <input
+                  type="date"
+                  required
+                  value={tripStartDate}
+                  onChange={(e) => setTripStartDate(e.target.value)}
                   className="w-full rounded-md border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-low dark:bg-dark-surface-container-high px-gutter-md py-gutter-sm font-body text-body-md"
-                >
-                  {DESTINATION_HUBS.map((hub) => (
-                    <option key={hub} value={hub}>
-                      {hub}
-                    </option>
-                  ))}
-                </select>
+                />
               </div>
               <div>
                 <label className="block font-label text-label-md mb-gutter-xs">
-                  Vehicle
+                  Expected Return Date (Optional)
+                </label>
+                <input
+                  type="date"
+                  min={tripStartDate}
+                  value={expectedReturnDate}
+                  onChange={(e) => setExpectedReturnDate(e.target.value)}
+                  className="w-full rounded-md border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-low dark:bg-dark-surface-container-high px-gutter-md py-gutter-sm font-body text-body-md"
+                />
+              </div>
+              <div>
+                <label className="block font-label text-label-md mb-gutter-xs">
+                  Approximate Distance (km)
+                </label>
+                <input
+                  type="number"
+                  min={0}
+                  required
+                  placeholder="e.g. 340"
+                  value={estimatedKm}
+                  onChange={(e) => setEstimatedKm(Number(e.target.value || 0))}
+                  className="w-full rounded-md border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-low dark:bg-dark-surface-container-high px-gutter-md py-gutter-sm font-body text-body-md tabular-nums"
+                />
+              </div>
+              <div>
+                <label className="block font-label text-label-md mb-gutter-xs">
+                  Vehicle (Filtered by Trip Date)
                 </label>
                 <select
+                  required
                   value={vehicleReg}
                   onChange={(e) => setVehicleReg(e.target.value)}
                   className="w-full rounded-md border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-low dark:bg-dark-surface-container-high px-gutter-md py-gutter-sm font-body text-body-md"
                 >
+                  <option value="">Select available vehicle...</option>
                   {vehicles
                     .filter((v) => v.status !== 'Grounded')
-                    .map((v) => (
-                      <option key={v.id} value={v.regNumber}>
-                        {v.regNumber} ({v.type})
-                      </option>
-                    ))}
+                    .map((v) => {
+                      const avail = getVehicleAvailability(
+                        v.regNumber,
+                        tripStartDate
+                      );
+                      return (
+                        <option
+                          key={v.id}
+                          value={v.regNumber}
+                          disabled={!avail.available}
+                        >
+                          {v.regNumber} ({v.type}) — {avail.note}
+                        </option>
+                      );
+                    })}
                 </select>
               </div>
               <div>
@@ -302,6 +489,32 @@ export const BookingsTripsView: React.FC<BookingsTripsViewProps> = ({
                   className="w-full rounded-md border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-low dark:bg-dark-surface-container-high px-gutter-md py-gutter-sm font-body text-body-md tabular-nums"
                 />
               </div>
+              <div>
+                <label className="block font-label text-label-md mb-gutter-xs">
+                  Advance Paid (INR)
+                </label>
+                <input
+                  type="number"
+                  min={0}
+                  placeholder="0"
+                  value={advancePaid}
+                  onChange={(e) => setAdvancePaid(Number(e.target.value || 0))}
+                  className="w-full rounded-md border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-low dark:bg-dark-surface-container-high px-gutter-md py-gutter-sm font-body text-body-md tabular-nums"
+                />
+              </div>
+              <div>
+                <label className="block font-label text-label-md mb-gutter-xs">
+                  Driver Batta (INR)
+                </label>
+                <input
+                  type="number"
+                  min={0}
+                  placeholder="0"
+                  value={driverBatta}
+                  onChange={(e) => setDriverBatta(Number(e.target.value || 0))}
+                  className="w-full rounded-md border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-low dark:bg-dark-surface-container-high px-gutter-md py-gutter-sm font-body text-body-md tabular-nums"
+                />
+              </div>
             </div>
           </article>
 
@@ -329,14 +542,23 @@ export const BookingsTripsView: React.FC<BookingsTripsViewProps> = ({
                   <span>Total Payable</span>
                   <span className="tabular-nums">{formatINR(totalPayable)}</span>
                 </div>
+                <div className="flex justify-between text-body-sm opacity-80 pt-1">
+                  <span>Advance Paid</span>
+                  <span className="tabular-nums">{formatINR(advancePaid)}</span>
+                </div>
+                <div className="flex justify-between text-body-sm opacity-80">
+                  <span>Driver Batta</span>
+                  <span className="tabular-nums">{formatINR(driverBatta)}</span>
+                </div>
               </div>
             </div>
 
             <button
               type="submit"
-              className="w-full py-gutter-sm rounded-md bg-light-surface-container-lowest dark:bg-dark-primary text-light-primary dark:text-dark-on-primary font-label text-label-lg hover:opacity-95 transition-opacity"
+              disabled={isCreatingBooking}
+              className="w-full py-gutter-sm rounded-md bg-light-surface-container-lowest dark:bg-dark-primary text-light-primary dark:text-dark-on-primary font-label text-label-lg hover:opacity-95 disabled:opacity-60 transition-opacity"
             >
-              Create Booking &amp; Dispatch
+              {isCreatingBooking ? 'Creating Booking...' : 'Create Booking (Loading)'}
             </button>
           </article>
         </form>

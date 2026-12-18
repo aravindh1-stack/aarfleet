@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { formatINR, formatKm } from '../data/initialData';
 import { buildWhatsAppShareUrl } from '../services/fleetService';
+import { printInvoiceReceiptPdf } from '../utils/printInvoicePdf';
 import type {
   BottomSheetState,
   FleetAppState,
@@ -12,19 +13,20 @@ interface BottomSheetModalProps {
   sheet: BottomSheetState;
   state: FleetAppState;
   onClose: () => void;
-  onUpdateTripStatus: (tripId: string, status: TripStatus) => void;
-  onMarkInvoicePaid: (invoiceId: string) => void;
+  onUpdateTripStatus: (tripId: string, status: TripStatus) => Promise<void> | void;
+  onRecordInvoicePayment: (invoiceId: string, amount: number) => Promise<void> | void;
   onAddFuelLog: (payload: {
     vehicleReg: string;
     liters: number;
     fuelCost: number;
+    odometerKm: number;
     distanceCovered: number;
-  }) => void;
+  }) => Promise<void> | void;
   onUpdateOdometer: (payload: {
     vehicleReg: string;
     endKm: number;
     markCompleted: boolean;
-  }) => void;
+  }) => Promise<void> | void;
   onAddLead: (payload: {
     company: string;
     route: string;
@@ -33,7 +35,7 @@ interface BottomSheetModalProps {
     stage: LeadStage;
     contactPerson: string;
     phone: string;
-  }) => void;
+  }) => Promise<void> | void;
   onAddVehicle: (payload: {
     regNumber: string;
     type: string;
@@ -41,9 +43,9 @@ interface BottomSheetModalProps {
     fcExpiry: string;
     permitExpiry: string;
     insuranceExpiry: string;
-  }) => void;
-  onRenewVehicleDoc: (vehicleId: string) => void;
-  onResolveExpiryAlert: (alertId: string) => void;
+  }) => Promise<void> | void;
+  onRenewVehicleDoc: (vehicleId: string) => Promise<void> | void;
+  onResolveExpiryAlert: (alertId: string) => Promise<void> | void;
   onNavigateOffice?: (path: string) => void;
 }
 
@@ -52,7 +54,7 @@ export const BottomSheetModal: React.FC<BottomSheetModalProps> = ({
   state,
   onClose,
   onUpdateTripStatus,
-  onMarkInvoicePaid,
+  onRecordInvoicePayment,
   onAddFuelLog,
   onUpdateOdometer,
   onAddLead,
@@ -61,12 +63,14 @@ export const BottomSheetModal: React.FC<BottomSheetModalProps> = ({
   onResolveExpiryAlert,
   onNavigateOffice,
 }) => {
-  const [fuelVehicle, setFuelVehicle] = useState('TN 09 CK 4821');
+  const [fuelVehicle, setFuelVehicle] = useState('');
   const [fuelLiters, setFuelLiters] = useState('110');
   const [fuelCost, setFuelCost] = useState('10395');
-  const [fuelDist, setFuelDist] = useState('445');
+  const [fuelOdoKm, setFuelOdoKm] = useState('');
+  const [partialPayAmount, setPartialPayAmount] = useState('');
+  const [isSubmitting, setIsSubmitting] = useState(false);
 
-  const [odoVehicle, setOdoVehicle] = useState('TN 09 CK 4821');
+  const [odoVehicle, setOdoVehicle] = useState('');
   const [odoEndKm, setOdoEndKm] = useState('142950');
   const [odoMarkDone, setOdoMarkDone] = useState(false);
 
@@ -88,13 +92,28 @@ export const BottomSheetModal: React.FC<BottomSheetModalProps> = ({
 
   useEffect(() => {
     setCopiedCreds(false);
+    setIsSubmitting(false);
     if (sheet.type === 'fuel-entry') {
-      setFuelVehicle(
-        sheet.defaultVehicle || state.vehicles[0]?.regNumber || 'TN 09 CK 4821'
+      const targetVeh =
+        sheet.defaultVehicle || state.vehicles[0]?.regNumber || '';
+      setFuelVehicle(targetVeh);
+      const prevFuel = state.fuelLogs.find(
+        (f) => f.vehicleReg === targetVeh && f.odometerKm
       );
+      const prevDuty = state.dutyLogs.find((d) => d.vehicleReg === targetVeh);
+      const prevKm = prevFuel?.odometerKm ?? prevDuty?.endKm ?? 0;
+      setFuelOdoKm(prevKm > 0 ? String(prevKm + 350) : '');
+    } else if (sheet.type === 'invoice-preview') {
+      const inv =
+        state.invoices.find((i) => i.id === sheet.invoiceId) ||
+        state.invoices[0];
+      if (inv) {
+        const balance = Math.max(0, inv.total - (inv.paidAmount || 0));
+        setPartialPayAmount(String(balance));
+      }
     } else if (sheet.type === 'odometer-update') {
       const targetReg =
-        sheet.vehicleReg || state.dutyLogs[0]?.vehicleReg || 'TN 09 CK 4821';
+        sheet.vehicleReg || state.dutyLogs[0]?.vehicleReg || state.vehicles[0]?.regNumber || '';
       setOdoVehicle(targetReg);
       const existing = state.dutyLogs.find((d) => d.vehicleReg === targetReg);
       if (existing) {
@@ -303,23 +322,83 @@ export const BottomSheetModal: React.FC<BottomSheetModalProps> = ({
             <span>Total Invoice Value</span>
             <span className="tabular-nums">{formatINR(inv.total)}</span>
           </div>
+          <div className="flex justify-between text-body-sm">
+            <span>Paid Amount</span>
+            <span className="tabular-nums">{formatINR(inv.paidAmount || 0)}</span>
+          </div>
+          <div className="flex justify-between text-body-sm font-title text-light-on-surface dark:text-dark-on-surface">
+            <span>Balance Due</span>
+            <span className="tabular-nums">
+              {formatINR(Math.max(0, inv.total - (inv.paidAmount || 0)))}
+            </span>
+          </div>
         </div>
+        {inv.status !== 'Paid' && (
+          <div className="flex flex-col gap-gutter-xs">
+            <label className="block font-label text-label-sm">
+              Record Payment Amount (INR)
+            </label>
+            <input
+              type="number"
+              min={1}
+              max={Math.max(1, inv.total - (inv.paidAmount || 0))}
+              value={partialPayAmount}
+              onChange={(e) => setPartialPayAmount(e.target.value)}
+              className="w-full rounded-md border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-low dark:bg-dark-surface-container-high px-gutter-md py-gutter-sm font-body text-body-md tabular-nums text-light-on-surface dark:text-dark-on-surface"
+            />
+          </div>
+        )}
       </div>
     );
+    const balanceRemaining = Math.max(0, inv.total - (inv.paidAmount || 0));
     footer = (
       <>
         {inv.status !== 'Paid' && (
-          <button
-            type="button"
-            onClick={() => {
-              onMarkInvoicePaid(inv.id);
-              onClose();
-            }}
-            className="px-gutter-lg py-gutter-sm rounded-md border border-light-outline-variant dark:border-dark-outline-variant font-label text-label-lg"
-          >
-            Mark as Paid
-          </button>
+          <>
+            <button
+              type="button"
+              disabled={isSubmitting || Number(partialPayAmount || 0) <= 0}
+              onClick={async () => {
+                setIsSubmitting(true);
+                try {
+                  await onRecordInvoicePayment(
+                    inv.id,
+                    Number(partialPayAmount || 0)
+                  );
+                  onClose();
+                } finally {
+                  setIsSubmitting(false);
+                }
+              }}
+              className="px-gutter-md py-gutter-sm rounded-md border border-light-outline-variant dark:border-dark-outline-variant font-label text-label-md disabled:opacity-50"
+            >
+              {isSubmitting ? 'Saving...' : 'Record Partial'}
+            </button>
+            <button
+              type="button"
+              disabled={isSubmitting}
+              onClick={async () => {
+                setIsSubmitting(true);
+                try {
+                  await onRecordInvoicePayment(inv.id, balanceRemaining);
+                  onClose();
+                } finally {
+                  setIsSubmitting(false);
+                }
+              }}
+              className="px-gutter-md py-gutter-sm rounded-md border border-light-outline-variant dark:border-dark-outline-variant font-label text-label-md disabled:opacity-50"
+            >
+              {isSubmitting ? 'Saving...' : 'Mark Full Paid'}
+            </button>
+          </>
         )}
+        <button
+          type="button"
+          onClick={() => printInvoiceReceiptPdf(inv, state.company)}
+          className="px-gutter-md py-gutter-sm rounded-md border border-light-outline-variant dark:border-dark-outline-variant font-label text-label-md"
+        >
+          Print / PDF Receipt
+        </button>
         <button
           type="button"
           onClick={onClose}
@@ -332,21 +411,37 @@ export const BottomSheetModal: React.FC<BottomSheetModalProps> = ({
   } else if (sheet.type === 'fuel-entry') {
     title = 'Log Diesel Fill';
     const litersNum = Math.max(1, Number(fuelLiters || 0));
-    const distNum = Math.max(0, Number(fuelDist || 0));
-    const previewKmL = (distNum / litersNum).toFixed(2);
+    const prevFuel = state.fuelLogs.find(
+      (f) => f.vehicleReg === fuelVehicle && f.odometerKm
+    );
+    const prevDuty = state.dutyLogs.find((d) => d.vehicleReg === fuelVehicle);
+    const previousOdoKm = prevFuel?.odometerKm ?? prevDuty?.endKm ?? 0;
+    const currentOdoNum = Math.max(0, Number(fuelOdoKm || 0));
+    const computedDist =
+      previousOdoKm > 0
+        ? Math.max(0, currentOdoNum - previousOdoKm)
+        : currentOdoNum;
+    const previewKmL = (Math.max(0, computedDist) / litersNum).toFixed(2);
 
     content = (
       <form
         id="fuel-entry-form"
-        onSubmit={(e) => {
+        onSubmit={async (e) => {
           e.preventDefault();
-          onAddFuelLog({
-            vehicleReg: fuelVehicle,
-            liters: litersNum,
-            fuelCost: Math.max(0, Number(fuelCost || 0)),
-            distanceCovered: distNum,
-          });
-          onClose();
+          if (!fuelVehicle || currentOdoNum <= 0) return;
+          setIsSubmitting(true);
+          try {
+            await onAddFuelLog({
+              vehicleReg: fuelVehicle,
+              liters: litersNum,
+              fuelCost: Math.max(0, Number(fuelCost || 0)),
+              odometerKm: currentOdoNum,
+              distanceCovered: Math.max(1, computedDist),
+            });
+            onClose();
+          } finally {
+            setIsSubmitting(false);
+          }
         }}
         className="grid grid-cols-1 sm:grid-cols-2 gap-gutter-md"
       >
@@ -356,7 +451,16 @@ export const BottomSheetModal: React.FC<BottomSheetModalProps> = ({
           </label>
           <select
             value={fuelVehicle}
-            onChange={(e) => setFuelVehicle(e.target.value)}
+            onChange={(e) => {
+              const nextVeh = e.target.value;
+              setFuelVehicle(nextVeh);
+              const pf = state.fuelLogs.find(
+                (f) => f.vehicleReg === nextVeh && f.odometerKm
+              );
+              const pd = state.dutyLogs.find((d) => d.vehicleReg === nextVeh);
+              const pk = pf?.odometerKm ?? pd?.endKm ?? 0;
+              setFuelOdoKm(pk > 0 ? String(pk + 350) : '');
+            }}
             className="w-full rounded-md border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-low dark:bg-dark-surface-container-high px-gutter-md py-gutter-sm font-mono text-mono-sm text-light-on-surface dark:text-dark-on-surface"
           >
             {state.vehicles.map((v) => (
@@ -394,18 +498,21 @@ export const BottomSheetModal: React.FC<BottomSheetModalProps> = ({
         </div>
         <div className="sm:col-span-2">
           <label className="block font-label text-label-sm mb-gutter-xs">
-            Trip Distance Since Last Fill (km)
+            Current Odometer Reading (km)
           </label>
           <input
             type="number"
-            min={1}
+            min={Math.max(1, previousOdoKm)}
             required
-            value={fuelDist}
-            onChange={(e) => setFuelDist(e.target.value)}
+            placeholder="Enter meter km reading"
+            value={fuelOdoKm}
+            onChange={(e) => setFuelOdoKm(e.target.value)}
             className="w-full rounded-md border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-low dark:bg-dark-surface-container-high px-gutter-md py-gutter-sm font-body text-body-md tabular-nums text-light-on-surface dark:text-dark-on-surface"
           />
           <p className="font-body text-body-sm mt-gutter-xs">
-            Calculated Efficiency:{' '}
+            Previous Odo: <strong className="tabular-nums">{formatKm(previousOdoKm)}</strong> ·
+            Run: <strong className="tabular-nums">{formatKm(computedDist)}</strong> ·
+            Mileage:{' '}
             <strong className="tabular-nums text-light-on-surface dark:text-dark-on-surface">
               {previewKmL} km/L
             </strong>
@@ -425,9 +532,10 @@ export const BottomSheetModal: React.FC<BottomSheetModalProps> = ({
         <button
           type="submit"
           form="fuel-entry-form"
-          className="px-gutter-lg py-gutter-sm rounded-md bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary font-label text-label-lg"
+          disabled={isSubmitting || !fuelVehicle}
+          className="px-gutter-lg py-gutter-sm rounded-md bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary font-label text-label-lg disabled:opacity-60"
         >
-          Save Fuel Log
+          {isSubmitting ? 'Saving Fuel Log...' : 'Save Fuel Log'}
         </button>
       </>
     );
@@ -438,14 +546,19 @@ export const BottomSheetModal: React.FC<BottomSheetModalProps> = ({
     content = (
       <form
         id="odometer-form"
-        onSubmit={(e) => {
+        onSubmit={async (e) => {
           e.preventDefault();
-          onUpdateOdometer({
-            vehicleReg: odoVehicle,
-            endKm: Number(odoEndKm || 0),
-            markCompleted: odoMarkDone,
-          });
-          onClose();
+          setIsSubmitting(true);
+          try {
+            await onUpdateOdometer({
+              vehicleReg: odoVehicle,
+              endKm: Number(odoEndKm || 0),
+              markCompleted: odoMarkDone,
+            });
+            onClose();
+          } finally {
+            setIsSubmitting(false);
+          }
         }}
         className="flex flex-col gap-gutter-md"
       >
@@ -517,9 +630,10 @@ export const BottomSheetModal: React.FC<BottomSheetModalProps> = ({
         <button
           type="submit"
           form="odometer-form"
-          className="px-gutter-lg py-gutter-sm rounded-md bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary font-label text-label-lg"
+          disabled={isSubmitting || !odoVehicle}
+          className="px-gutter-lg py-gutter-sm rounded-md bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary font-label text-label-lg disabled:opacity-60"
         >
-          Save Odometer
+          {isSubmitting ? 'Saving Odometer...' : 'Save Odometer'}
         </button>
       </>
     );
@@ -528,19 +642,24 @@ export const BottomSheetModal: React.FC<BottomSheetModalProps> = ({
     content = (
       <form
         id="add-lead-form"
-        onSubmit={(e) => {
+        onSubmit={async (e) => {
           e.preventDefault();
           if (!leadCompany.trim()) return;
-          onAddLead({
-            company: leadCompany.trim(),
-            route: leadRoute.trim(),
-            source: leadSource,
-            estimatedValue: Number(leadValue || 0),
-            stage: 'New',
-            contactPerson: leadContact.trim() || 'Operations Desk',
-            phone: leadPhone.trim(),
-          });
-          onClose();
+          setIsSubmitting(true);
+          try {
+            await onAddLead({
+              company: leadCompany.trim(),
+              route: leadRoute.trim(),
+              source: leadSource,
+              estimatedValue: Number(leadValue || 0),
+              stage: 'New',
+              contactPerson: leadContact.trim() || 'Operations Desk',
+              phone: leadPhone.trim(),
+            });
+            onClose();
+          } finally {
+            setIsSubmitting(false);
+          }
         }}
         className="grid grid-cols-1 sm:grid-cols-2 gap-gutter-md"
       >
@@ -635,9 +754,10 @@ export const BottomSheetModal: React.FC<BottomSheetModalProps> = ({
         <button
           type="submit"
           form="add-lead-form"
-          className="px-gutter-lg py-gutter-sm rounded-md bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary font-label text-label-lg"
+          disabled={isSubmitting}
+          className="px-gutter-lg py-gutter-sm rounded-md bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary font-label text-label-lg disabled:opacity-60"
         >
-          Add Lead
+          {isSubmitting ? 'Adding Lead...' : 'Add Lead'}
         </button>
       </>
     );
@@ -646,18 +766,23 @@ export const BottomSheetModal: React.FC<BottomSheetModalProps> = ({
     content = (
       <form
         id="add-vehicle-form"
-        onSubmit={(e) => {
+        onSubmit={async (e) => {
           e.preventDefault();
           if (!vehReg.trim()) return;
-          onAddVehicle({
-            regNumber: vehReg.trim().toUpperCase(),
-            type: vehType,
-            assignedDriver: vehDriver,
-            fcExpiry: vehFc,
-            permitExpiry: vehPermit,
-            insuranceExpiry: vehIns,
-          });
-          onClose();
+          setIsSubmitting(true);
+          try {
+            await onAddVehicle({
+              regNumber: vehReg.trim().toUpperCase(),
+              type: vehType,
+              assignedDriver: vehDriver,
+              fcExpiry: vehFc,
+              permitExpiry: vehPermit,
+              insuranceExpiry: vehIns,
+            });
+            onClose();
+          } finally {
+            setIsSubmitting(false);
+          }
         }}
         className="grid grid-cols-1 sm:grid-cols-2 gap-gutter-md"
       >
