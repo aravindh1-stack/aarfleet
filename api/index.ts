@@ -1,5 +1,5 @@
 import express from 'express';
-import { createApiRouter } from '../server/api';
+import { createApiRouter } from '../server/api.js';
 
 const app = express();
 const router = createApiRouter();

@@ -2,7 +2,7 @@ import dotenv from 'dotenv';
 import express from 'express';
 import path from 'path';
 import { fileURLToPath } from 'url';
-import { createApiRouter } from './server/api';
+import { createApiRouter } from './server/api.js';
 
 dotenv.config({ path: '.env.local' });
 dotenv.config();

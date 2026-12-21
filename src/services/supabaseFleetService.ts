@@ -492,12 +492,15 @@ export async function signInWithIdentifier(
     });
     const body = await res.json().catch(() => null);
     if (!res.ok || !body?.email) {
+      if (body?.error) {
+        throw new Error(body.error);
+      }
       if (res.status >= 500 || body === null) {
         throw new Error(
           `Login server error (${res.status}). Check that API routes and SUPABASE_SERVICE_ROLE_KEY are configured on Vercel.`
         );
       }
-      throw new Error(body.error || 'Account not found.');
+      throw new Error('Account not found.');
     }
     authEmail = body.email;
   }

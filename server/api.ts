@@ -1,5 +1,5 @@
 import express, { type Request, type Response, type Router } from 'express';
-import { getSupabaseAdmin } from './supabaseAdmin';
+import { getSupabaseAdmin } from './supabaseAdmin.js';
 
 function generateTempPassword(length = 8): string {
   const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghjkmnpqrstuvwxyz23456789';
@@ -124,6 +124,17 @@ export function createApiRouter(): Router {
    * Resolve a DRV username or 10-digit phone number to an Auth email
    * so signInWithPassword works seamlessly from /login and /driver/login.
    */
+  /**
+   * Health check (reports boolean env readiness only, never secret values)
+   */
+  router.get('/health', (_req: Request, res: Response) => {
+    res.json({
+      ok: true,
+      hasSupabaseUrl: Boolean(process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL),
+      hasServiceRoleKey: Boolean(process.env.SUPABASE_SERVICE_ROLE_KEY),
+    });
+  });
+
   router.post('/auth/resolve-identifier', async (req: Request, res: Response) => {
     try {
       const identifier = String(req.body?.identifier || '').trim();
