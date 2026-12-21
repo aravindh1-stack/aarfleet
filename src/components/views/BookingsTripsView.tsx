@@ -293,17 +293,17 @@ export const BookingsTripsView: React.FC<BookingsTripsViewProps> = ({
   };
 
   const tabClass = (active: boolean) =>
-    `px-gutter-md py-gutter-xs rounded-sm font-label text-label-md transition-colors duration-state-change whitespace-nowrap shrink-0 ${
+    `flex items-center justify-center text-center min-h-[38px] px-2 sm:px-4 py-1.5 rounded-sm font-label text-[12px] sm:text-label-md leading-tight transition-all duration-state-change sm:whitespace-nowrap ${
       active
-        ? 'bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary'
+        ? 'bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary shadow-sm'
         : 'text-light-on-surface-variant dark:text-dark-on-surface-variant hover:text-light-on-surface dark:hover:text-dark-on-surface'
     }`;
 
   return (
     <section className="flex flex-col gap-gutter-lg">
-      <div className="flex flex-wrap items-center justify-between gap-gutter-md">
+      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5 sm:gap-gutter-md">
         <div
-          className="inline-flex flex-wrap p-gutter-xs rounded-md bg-light-surface-container dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant"
+          className="grid grid-cols-3 w-full sm:inline-flex sm:w-auto gap-1 p-1 rounded-md bg-light-surface-container dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant"
           role="tablist"
         >
           <button
@@ -313,7 +313,8 @@ export const BookingsTripsView: React.FC<BookingsTripsViewProps> = ({
             onClick={() => onNavigateOffice('/office/bookings/new')}
             className={tabClass(activeTab === 'create')}
           >
-            Booking Engine
+            <span className="sm:hidden">New Load</span>
+            <span className="hidden sm:inline">Booking Engine</span>
           </button>
           <button
             type="button"
@@ -322,7 +323,8 @@ export const BookingsTripsView: React.FC<BookingsTripsViewProps> = ({
             onClick={() => onNavigateOffice('/office/bookings/queue')}
             className={tabClass(activeTab === 'next')}
           >
-            Next Booking &amp; Dest.
+            <span className="sm:hidden">Queue</span>
+            <span className="hidden sm:inline">Next Booking &amp; Dest.</span>
           </button>
           <button
             type="button"
@@ -335,10 +337,11 @@ export const BookingsTripsView: React.FC<BookingsTripsViewProps> = ({
             }
             className={tabClass(activeTab === 'details')}
           >
-            Booking &amp; Bill Details
+            <span className="sm:hidden">Bill Details</span>
+            <span className="hidden sm:inline">Booking &amp; Bill Details</span>
           </button>
         </div>
-        <span className="font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
+        <span className="self-start sm:self-auto px-2.5 py-1 rounded-full bg-light-surface-container dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant font-label text-label-sm text-light-on-surface-variant dark:text-dark-on-surface-variant whitespace-nowrap">
           {trips.length} Active Trips
         </span>
       </div>
