@@ -29,6 +29,23 @@ interface DriversAttendanceViewProps {
   onResetDriverPassword: (driverId: string) => void;
   onToggleDriverAccountStatus: (driverId: string) => void;
   onUpdateAttendanceStatus: (recordId: string, status: AttendanceStatus) => void;
+  onSetDriverAttendanceDate?: (
+    driverId: string,
+    dateIso: string,
+    status: AttendanceStatus
+  ) => Promise<void>;
+  onEditDriver: (
+    driverId: string,
+    payload: {
+      name: string;
+      mobile: string;
+      licenseNumber: string;
+      licenseExpiry: string;
+      salaryType: 'monthly' | 'trip_based';
+      baseSalary: number;
+      assignedVehicleReg: string;
+    }
+  ) => Promise<void>;
 }
 
 function attendanceBadgeClass(status: AttendanceStatus): string {
@@ -53,8 +70,78 @@ export const DriversAttendanceView: React.FC<DriversAttendanceViewProps> = ({
   onResetDriverPassword,
   onToggleDriverAccountStatus,
   onUpdateAttendanceStatus,
+  onSetDriverAttendanceDate,
+  onEditDriver,
 }) => {
   const [searchQuery, setSearchQuery] = useState('');
+  const [heatmapMonth, setHeatmapMonth] = useState(() => {
+    const now = new Date();
+    return { year: now.getFullYear(), month: now.getMonth() };
+  });
+  const [busyCellKey, setBusyCellKey] = useState<string | null>(null);
+
+  const cycleNextStatus = (current?: AttendanceStatus): AttendanceStatus => {
+    switch (current) {
+      case 'Present':
+        return 'On Trip';
+      case 'On Trip':
+        return 'Leave';
+      case 'Leave':
+        return 'Absent';
+      default:
+        return 'Present';
+    }
+  };
+
+  const heatmapCellColor = (status?: AttendanceStatus): string => {
+    switch (status) {
+      case 'Present':
+        return 'bg-emerald-500 text-white hover:bg-emerald-600';
+      case 'On Trip':
+        return 'bg-blue-500 text-white hover:bg-blue-600';
+      case 'Leave':
+        return 'bg-amber-400 text-neutral-900 hover:bg-amber-500';
+      case 'Absent':
+        return 'bg-rose-500 text-white hover:bg-rose-600';
+      default:
+        return 'bg-light-surface-container-high dark:bg-dark-surface-container-high text-light-on-surface-variant dark:text-dark-on-surface-variant hover:border-light-primary/50';
+    }
+  };
+
+  const daysInHeatmapMonth = new Date(
+    heatmapMonth.year,
+    heatmapMonth.month + 1,
+    0
+  ).getDate();
+  const heatmapMonthLabel = new Date(
+    heatmapMonth.year,
+    heatmapMonth.month,
+    1
+  ).toLocaleDateString('en-IN', { month: 'long', year: 'numeric' });
+  const pad2 = (n: number) => String(n).padStart(2, '0');
+  const todayIso = new Date().toISOString().slice(0, 10);
+  const [editingDriver, setEditingDriver] = useState<Driver | null>(null);
+  const [editName, setEditName] = useState('');
+  const [editMobile, setEditMobile] = useState('');
+  const [editLicense, setEditLicense] = useState('');
+  const [editLicenseExpiry, setEditLicenseExpiry] = useState('');
+  const [editSalaryType, setEditSalaryType] = useState<'monthly' | 'trip_based'>('monthly');
+  const [editBaseSalary, setEditBaseSalary] = useState('');
+  const [editVehicleReg, setEditVehicleReg] = useState('');
+  const [isSavingEdit, setIsSavingEdit] = useState(false);
+
+  const openEditModal = (drv: Driver) => {
+    setEditingDriver(drv);
+    setEditName(drv.name);
+    setEditMobile(drv.mobile);
+    setEditLicense(drv.licenseNumber);
+    setEditLicenseExpiry(drv.licenseExpiry || '');
+    const isTrip = (drv.salaryPackage || '').toLowerCase().includes('trip');
+    setEditSalaryType(isTrip ? 'trip_based' : 'monthly');
+    const numericMatch = (drv.salaryPackage || '').replace(/,/g, '').match(/\d+/);
+    setEditBaseSalary(numericMatch ? numericMatch[0] : '');
+    setEditVehicleReg(drv.assignedVehicle === 'Unassigned' ? '' : drv.assignedVehicle);
+  };
 
   // Controlled form state for Add New Driver (/office/drivers/new)
   const [fullName, setFullName] = useState('');
@@ -248,13 +335,22 @@ export const DriversAttendanceView: React.FC<DriversAttendanceViewProps> = ({
                 </div>
 
                 <div className="pt-gutter-sm border-t border-light-outline-variant/60 dark:border-dark-outline-variant/60 flex flex-wrap items-center justify-between gap-gutter-sm">
-                  <button
-                    type="button"
-                    onClick={() => onResetDriverPassword(driver.id)}
-                    className="px-gutter-sm py-gutter-xs rounded-sm border border-light-outline-variant dark:border-dark-outline-variant font-label text-label-sm hover:bg-light-surface-container dark:hover:bg-dark-surface-container-high whitespace-nowrap"
-                  >
-                    Reset Password
-                  </button>
+                  <div className="flex items-center gap-gutter-xs">
+                    <button
+                      type="button"
+                      onClick={() => openEditModal(driver)}
+                      className="px-gutter-sm py-gutter-xs rounded-sm bg-light-surface-container dark:bg-dark-surface-container-high font-label text-label-sm hover:opacity-90 whitespace-nowrap"
+                    >
+                      Edit
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onResetDriverPassword(driver.id)}
+                      className="px-gutter-sm py-gutter-xs rounded-sm border border-light-outline-variant dark:border-dark-outline-variant font-label text-label-sm hover:bg-light-surface-container dark:hover:bg-dark-surface-container-high whitespace-nowrap"
+                    >
+                      Reset Password
+                    </button>
+                  </div>
                   <button
                     type="button"
                     onClick={() => onToggleDriverAccountStatus(driver.id)}
@@ -500,6 +596,197 @@ export const DriversAttendanceView: React.FC<DriversAttendanceViewProps> = ({
             </article>
           </div>
 
+          {/* Interactive Monthly Attendance Heatmap */}
+          <article className="rounded-lg bg-light-surface-container-lowest/80 dark:bg-dark-surface-container/80 border border-light-outline-variant dark:border-dark-outline-variant p-gutter-xl flex flex-col gap-gutter-md">
+            <header className="flex flex-wrap items-center justify-between gap-gutter-md">
+              <div>
+                <h2 className="font-headline text-headline-sm">
+                  Monthly Attendance Heatmap
+                </h2>
+                <p className="font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                  Click any day cell to mark or cycle status (Present → On Trip → Leave → Absent).
+                </p>
+              </div>
+              <div className="inline-flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() =>
+                    setHeatmapMonth((prev) =>
+                      prev.month === 0
+                        ? { year: prev.year - 1, month: 11 }
+                        : { year: prev.year, month: prev.month - 1 }
+                    )
+                  }
+                  className="px-2.5 py-1 rounded-md border border-light-outline-variant dark:border-dark-outline-variant font-label text-label-sm hover:bg-light-surface-container dark:hover:bg-dark-surface-container"
+                >
+                  ←
+                </button>
+                <span className="font-title text-title-sm min-w-[140px] text-center">
+                  {heatmapMonthLabel}
+                </span>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setHeatmapMonth((prev) =>
+                      prev.month === 11
+                        ? { year: prev.year + 1, month: 0 }
+                        : { year: prev.year, month: prev.month + 1 }
+                    )
+                  }
+                  className="px-2.5 py-1 rounded-md border border-light-outline-variant dark:border-dark-outline-variant font-label text-label-sm hover:bg-light-surface-container dark:hover:bg-dark-surface-container"
+                >
+                  →
+                </button>
+              </div>
+            </header>
+
+            <div className="flex flex-wrap items-center gap-3 text-[12px] font-label">
+              <span className="inline-flex items-center gap-1.5">
+                <span className="w-3 h-3 rounded-xs bg-emerald-500 inline-block" /> Present
+              </span>
+              <span className="inline-flex items-center gap-1.5">
+                <span className="w-3 h-3 rounded-xs bg-blue-500 inline-block" /> On Trip
+              </span>
+              <span className="inline-flex items-center gap-1.5">
+                <span className="w-3 h-3 rounded-xs bg-amber-400 inline-block" /> Leave
+              </span>
+              <span className="inline-flex items-center gap-1.5">
+                <span className="w-3 h-3 rounded-xs bg-rose-500 inline-block" /> Absent
+              </span>
+              <span className="inline-flex items-center gap-1.5">
+                <span className="w-3 h-3 rounded-xs bg-light-surface-container-high dark:bg-dark-surface-container-high inline-block" /> Unmarked
+              </span>
+            </div>
+
+            {drivers.length === 0 ? (
+              <p className="font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                Add drivers to start tracking their monthly attendance heatmap.
+              </p>
+            ) : (
+              <div className="overflow-x-auto no-scrollbar pb-1">
+                <table className="w-full border-collapse text-left">
+                  <thead>
+                    <tr>
+                      <th className="sticky left-0 bg-light-surface-container-lowest dark:bg-dark-surface-container pr-3 pb-2 font-label text-label-sm min-w-[160px]">
+                        Driver
+                      </th>
+                      {Array.from({ length: daysInHeatmapMonth }, (_, i) => i + 1).map(
+                        (day) => {
+                          const dateIso = `${heatmapMonth.year}-${pad2(
+                            heatmapMonth.month + 1
+                          )}-${pad2(day)}`;
+                          const isToday = dateIso === todayIso;
+                          return (
+                            <th
+                              key={day}
+                              className={`pb-2 px-0.5 text-center font-mono text-[10px] ${
+                                isToday
+                                  ? 'text-light-primary dark:text-dark-primary font-bold'
+                                  : 'text-light-on-surface-variant dark:text-dark-on-surface-variant'
+                              }`}
+                            >
+                              {day}
+                            </th>
+                          );
+                        }
+                      )}
+                      <th className="pl-3 pb-2 font-label text-label-sm text-right whitespace-nowrap">
+                        P / T / L / A
+                      </th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-light-outline-variant/40 dark:divide-dark-outline-variant/40">
+                    {drivers.map((drv) => {
+                      let pCount = 0;
+                      let tCount = 0;
+                      let lCount = 0;
+                      let aCount = 0;
+                      return (
+                        <tr key={drv.id}>
+                          <td className="sticky left-0 bg-light-surface-container-lowest dark:bg-dark-surface-container pr-3 py-2">
+                            <p className="font-title text-title-sm leading-tight truncate max-w-[160px]">
+                              {drv.name}
+                            </p>
+                            <p className="font-mono text-[10px] text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                              {drv.username}
+                            </p>
+                          </td>
+                          {Array.from(
+                            { length: daysInHeatmapMonth },
+                            (_, i) => i + 1
+                          ).map((day) => {
+                            const dateIso = `${heatmapMonth.year}-${pad2(
+                              heatmapMonth.month + 1
+                            )}-${pad2(day)}`;
+                            const rec = attendance.find(
+                              (a) => a.driverId === drv.id && a.date === dateIso
+                            );
+                            if (rec?.status === 'Present') pCount += 1;
+                            else if (rec?.status === 'On Trip') tCount += 1;
+                            else if (rec?.status === 'Leave') lCount += 1;
+                            else if (rec?.status === 'Absent') aCount += 1;
+
+                            const cellKey = `${drv.id}-${dateIso}`;
+                            const isBusy = busyCellKey === cellKey;
+                            return (
+                              <td key={day} className="px-0.5 py-2 text-center">
+                                <button
+                                  type="button"
+                                  disabled={isBusy || !onSetDriverAttendanceDate}
+                                  title={`${drv.name} · ${dateIso}: ${
+                                    rec
+                                      ? `${rec.status} (In: ${rec.checkIn}, Out: ${rec.checkOut})`
+                                      : 'Unmarked (click to mark Present)'
+                                  }`}
+                                  onClick={async () => {
+                                    if (!onSetDriverAttendanceDate) return;
+                                    const nextStatus = cycleNextStatus(rec?.status);
+                                    setBusyCellKey(cellKey);
+                                    try {
+                                      await onSetDriverAttendanceDate(
+                                        drv.id,
+                                        dateIso,
+                                        nextStatus
+                                      );
+                                    } finally {
+                                      setBusyCellKey(null);
+                                    }
+                                  }}
+                                  className={`w-6 h-6 rounded-xs text-[10px] font-bold transition-transform hover:scale-110 disabled:opacity-50 ${heatmapCellColor(
+                                    rec?.status
+                                  )} ${dateIso === todayIso ? 'ring-2 ring-light-primary dark:ring-dark-primary ring-offset-1' : ''}`}
+                                >
+                                  {rec ? rec.status[0] : ''}
+                                </button>
+                              </td>
+                            );
+                          })}
+                          <td className="pl-3 py-2 text-right font-mono text-[11px] whitespace-nowrap tabular-nums">
+                            <span className="text-emerald-600 dark:text-emerald-400">
+                              {pCount}
+                            </span>{' '}
+                            /{' '}
+                            <span className="text-blue-600 dark:text-blue-400">
+                              {tCount}
+                            </span>{' '}
+                            /{' '}
+                            <span className="text-amber-600 dark:text-amber-400">
+                              {lCount}
+                            </span>{' '}
+                            /{' '}
+                            <span className="text-rose-600 dark:text-rose-400">
+                              {aCount}
+                            </span>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </article>
+
           <article className="rounded-lg bg-light-surface-container-lowest/80 dark:bg-dark-surface-container/80 border border-light-outline-variant dark:border-dark-outline-variant p-gutter-xl">
             <header className="flex flex-wrap items-center justify-between gap-gutter-sm mb-gutter-lg">
               <h2 className="font-headline text-headline-sm">
@@ -571,6 +858,163 @@ export const DriversAttendanceView: React.FC<DriversAttendanceViewProps> = ({
               </table>
             </div>
           </article>
+        </div>
+      )}
+
+      {/* Edit Driver Modal */}
+      {editingDriver && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm p-gutter-md"
+        >
+          <div className="w-full max-w-lg rounded-xl bg-light-surface-container-lowest dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant shadow-2xl p-gutter-xl flex flex-col gap-gutter-md">
+            <div className="flex items-start justify-between gap-gutter-sm">
+              <div>
+                <p className="font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                  {editingDriver.username}
+                </p>
+                <h3 className="font-headline text-headline-sm">Edit Driver</h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setEditingDriver(null)}
+                aria-label="Close edit modal"
+                className="p-1 rounded-md hover:bg-light-surface-container dark:hover:bg-dark-surface-container-high"
+              >
+                <span className="material-symbols-outlined text-[20px]" aria-hidden="true">
+                  close
+                </span>
+              </button>
+            </div>
+
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                setIsSavingEdit(true);
+                try {
+                  await onEditDriver(editingDriver.id, {
+                    name: editName.trim(),
+                    mobile: editMobile.trim(),
+                    licenseNumber: editLicense.trim(),
+                    licenseExpiry: editLicenseExpiry,
+                    salaryType: editSalaryType,
+                    baseSalary:
+                      editSalaryType === 'monthly'
+                        ? Math.max(0, Number(editBaseSalary || 0))
+                        : 0,
+                    assignedVehicleReg: editVehicleReg,
+                  });
+                  setEditingDriver(null);
+                } finally {
+                  setIsSavingEdit(false);
+                }
+              }}
+              className="grid grid-cols-1 sm:grid-cols-2 gap-gutter-md"
+            >
+              <div>
+                <label className="block font-label text-label-sm mb-1">Full Name</label>
+                <input
+                  type="text"
+                  required
+                  value={editName}
+                  onChange={(e) => setEditName(e.target.value)}
+                  className="w-full rounded-md border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-low dark:bg-dark-surface-container-high px-3 py-2 font-body text-body-sm"
+                />
+              </div>
+              <div>
+                <label className="block font-label text-label-sm mb-1">Mobile Number</label>
+                <input
+                  type="tel"
+                  required
+                  value={editMobile}
+                  onChange={(e) => setEditMobile(e.target.value)}
+                  className="w-full rounded-md border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-low dark:bg-dark-surface-container-high px-3 py-2 font-body text-body-sm"
+                />
+              </div>
+              <div>
+                <label className="block font-label text-label-sm mb-1">HMV License #</label>
+                <input
+                  type="text"
+                  required
+                  value={editLicense}
+                  onChange={(e) => setEditLicense(e.target.value)}
+                  className="w-full rounded-md border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-low dark:bg-dark-surface-container-high px-3 py-2 font-mono text-mono-sm"
+                />
+              </div>
+              <div>
+                <label className="block font-label text-label-sm mb-1">License Expiry</label>
+                <input
+                  type="date"
+                  value={editLicenseExpiry}
+                  onChange={(e) => setEditLicenseExpiry(e.target.value)}
+                  className="w-full rounded-md border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-low dark:bg-dark-surface-container-high px-3 py-2 font-body text-body-sm"
+                />
+              </div>
+              <div>
+                <label className="block font-label text-label-sm mb-1">Salary Mode</label>
+                <select
+                  value={editSalaryType}
+                  onChange={(e) =>
+                    setEditSalaryType(e.target.value as 'monthly' | 'trip_based')
+                  }
+                  className="w-full rounded-md border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-low dark:bg-dark-surface-container-high px-3 py-2 font-body text-body-sm"
+                >
+                  <option value="monthly">Monthly Salary</option>
+                  <option value="trip_based">Load (Trip) Based</option>
+                </select>
+              </div>
+              {editSalaryType === 'monthly' && (
+                <div>
+                  <label className="block font-label text-label-sm mb-1">
+                    Monthly Salary (₹)
+                  </label>
+                  <input
+                    type="number"
+                    min={0}
+                    required
+                    value={editBaseSalary}
+                    onChange={(e) => setEditBaseSalary(e.target.value)}
+                    className="w-full rounded-md border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-low dark:bg-dark-surface-container-high px-3 py-2 font-body text-body-sm tabular-nums"
+                  />
+                </div>
+              )}
+              <div className="sm:col-span-2">
+                <label className="block font-label text-label-sm mb-1">
+                  Assigned Vehicle
+                </label>
+                <select
+                  value={editVehicleReg}
+                  onChange={(e) => setEditVehicleReg(e.target.value)}
+                  className="w-full rounded-md border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-low dark:bg-dark-surface-container-high px-3 py-2 font-body text-body-sm"
+                >
+                  <option value="">Unassigned</option>
+                  {vehicles.map((v) => (
+                    <option key={v.id} value={v.regNumber}>
+                      {v.regNumber} — {v.type}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="sm:col-span-2 flex justify-end gap-gutter-sm pt-2">
+                <button
+                  type="button"
+                  disabled={isSavingEdit}
+                  onClick={() => setEditingDriver(null)}
+                  className="px-gutter-lg py-gutter-xs rounded-md border border-light-outline-variant dark:border-dark-outline-variant font-label text-label-md"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={isSavingEdit}
+                  className="px-gutter-lg py-gutter-xs rounded-md bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary font-label text-label-md disabled:opacity-60"
+                >
+                  {isSavingEdit ? 'Saving...' : 'Save Changes'}
+                </button>
+              </div>
+            </form>
+          </div>
         </div>
       )}
     </section>

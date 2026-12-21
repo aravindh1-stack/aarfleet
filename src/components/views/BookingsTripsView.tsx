@@ -7,6 +7,7 @@ import {
 import type {
   BookingTab,
   BookingTrip,
+  CompanyWorkspace,
   Driver,
   HubItem,
   TripStatus,
@@ -20,6 +21,7 @@ interface BookingsTripsViewProps {
   vehicles: Vehicle[];
   drivers: Driver[];
   hubs: HubItem[];
+  company?: CompanyWorkspace;
   prefillDraft?: {
     consignee: string;
     baseFreight: number;
@@ -44,8 +46,33 @@ interface BookingsTripsViewProps {
     driverBatta: number;
     gstType: 'intra' | 'inter';
   }) => Promise<void>;
-  onUpdateTripStatus: (tripId: string, status: TripStatus) => void;
+  onUpdateTripStatus: (tripId: string, status: TripStatus) => Promise<void> | void;
   onRecordAdvance: (tripId: string, additionalAdvance: number) => void;
+}
+
+const TRIP_STATUS_ORDER: Record<TripStatus, number> = {
+  'Loading at Dock 3': 0,
+  Dispatched: 1,
+  'On Time': 2,
+  'Toll Delay': 2,
+  Breakdown: 2,
+  Delivered: 3,
+};
+
+function getNextPrimaryStatus(current: TripStatus): {
+  status: TripStatus;
+  label: string;
+} | null {
+  if (current === 'Loading at Dock 3') {
+    return { status: 'Dispatched', label: 'Dispatch Now →' };
+  }
+  if (current === 'Dispatched') {
+    return { status: 'On Time', label: 'Mark In Transit →' };
+  }
+  if (current === 'On Time' || current === 'Toll Delay' || current === 'Breakdown') {
+    return { status: 'Delivered', label: 'Mark Delivered ✓' };
+  }
+  return null;
 }
 
 function bookingStatusBadge(status: TripStatus): string {
@@ -69,6 +96,7 @@ export const BookingsTripsView: React.FC<BookingsTripsViewProps> = ({
   vehicles,
   drivers,
   hubs,
+  company,
   prefillDraft,
   onNavigateOffice,
   onCreateBooking,
@@ -103,6 +131,11 @@ export const BookingsTripsView: React.FC<BookingsTripsViewProps> = ({
   const [vehicleReg, setVehicleReg] = useState('');
   const [driverId, setDriverId] = useState(drivers[0]?.id || '');
   const [isCreatingBooking, setIsCreatingBooking] = useState(false);
+  const [pendingStatusChange, setPendingStatusChange] = useState<{
+    trip: BookingTrip;
+    nextStatus: TripStatus;
+  } | null>(null);
+  const [isUpdatingStatus, setIsUpdatingStatus] = useState(false);
 
   const getVehicleAvailability = (reg: string, startDate: string) => {
     const activeTrip = trips.find(
@@ -129,6 +162,31 @@ export const BookingsTripsView: React.FC<BookingsTripsViewProps> = ({
     };
   };
 
+  const getDriverAvailability = (drvId: string, startDate: string) => {
+    const activeTrip = trips.find(
+      (t) => t.driverId === drvId && t.status !== 'Delivered'
+    );
+    if (!activeTrip) {
+      return { available: true, note: 'Available' };
+    }
+    if (
+      activeTrip.expectedReturnDate &&
+      startDate &&
+      startDate > activeTrip.expectedReturnDate
+    ) {
+      return {
+        available: true,
+        note: `Free after ${activeTrip.expectedReturnDate} (On duty now)`,
+      };
+    }
+    return {
+      available: false,
+      note: activeTrip.expectedReturnDate
+        ? `On Duty until ${activeTrip.expectedReturnDate}`
+        : `On Active Trip (${activeTrip.bookingCode})`,
+    };
+  };
+
   useEffect(() => {
     const nonGrounded = vehicles.filter((v) => v.status !== 'Grounded');
     const currentAvail = vehicleReg
@@ -143,10 +201,18 @@ export const BookingsTripsView: React.FC<BookingsTripsViewProps> = ({
   }, [vehicles, trips, tripStartDate]);
 
   useEffect(() => {
-    if (!driverId && drivers[0]?.id) {
-      setDriverId(drivers[0].id);
+    const currentAvail = driverId
+      ? getDriverAvailability(driverId, tripStartDate).available
+      : false;
+    if (!currentAvail) {
+      const firstAvail = drivers.find(
+        (d) =>
+          d.accountStatus === 'Active' &&
+          getDriverAvailability(d.id, tripStartDate).available
+      );
+      setDriverId(firstAvail?.id || '');
     }
-  }, [drivers, driverId]);
+  }, [drivers, trips, tripStartDate]);
   const [consignee, setConsignee] = useState('');
   const [gstin, setGstin] = useState('');
   const [baseFreight, setBaseFreight] = useState(0);
@@ -163,7 +229,28 @@ export const BookingsTripsView: React.FC<BookingsTripsViewProps> = ({
     }
   }, [prefillDraft]);
 
-  const gstAmount = Math.round((baseFreight + fastagToll) * 0.12);
+  const cgstEnabled = company?.cgst_enabled ?? true;
+  const sgstEnabled = company?.sgst_enabled ?? true;
+  const igstEnabled = company?.igst_enabled ?? true;
+  const cgstRate = cgstEnabled ? (company?.cgst_rate ?? 6) : 0;
+  const sgstRate = sgstEnabled ? (company?.sgst_rate ?? 6) : 0;
+  const igstRate = igstEnabled ? (company?.igst_rate ?? 12) : 0;
+  const hasIntra = cgstEnabled || sgstEnabled;
+  const hasInter = igstEnabled;
+  const hasAnyGst = hasIntra || hasInter;
+  const intraRate = cgstRate + sgstRate;
+
+  useEffect(() => {
+    if (hasIntra && !hasInter) setGstType('intra');
+    else if (!hasIntra && hasInter) setGstType('inter');
+  }, [hasIntra, hasInter]);
+
+  const appliedGstRate = !hasAnyGst
+    ? 0
+    : gstType === 'intra'
+      ? intraRate
+      : igstRate;
+  const gstAmount = Math.round(((baseFreight + fastagToll) * appliedGstRate) / 100);
   const totalPayable = baseFreight + fastagToll + gstAmount;
 
   const selectedTrip =
@@ -417,18 +504,26 @@ export const BookingsTripsView: React.FC<BookingsTripsViewProps> = ({
               </div>
               <div>
                 <label className="block font-label text-label-md mb-gutter-xs">
-                  Driver
+                  Driver (Filtered by Trip Date)
                 </label>
                 <select
+                  required
                   value={driverId}
                   onChange={(e) => setDriverId(e.target.value)}
                   className="w-full rounded-md border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-low dark:bg-dark-surface-container-high px-gutter-md py-gutter-sm font-body text-body-md"
                 >
-                  {drivers.map((d) => (
-                    <option key={d.id} value={d.id}>
-                      {d.name} ({d.username})
-                    </option>
-                  ))}
+                  <option value="">Select available driver...</option>
+                  {drivers.map((d) => {
+                    const isBlocked = d.accountStatus === 'Blocked';
+                    const avail = getDriverAvailability(d.id, tripStartDate);
+                    const disabled = isBlocked || !avail.available;
+                    return (
+                      <option key={d.id} value={d.id} disabled={disabled}>
+                        {d.name} ({d.username}) —{' '}
+                        {isBlocked ? 'Account Suspended' : avail.note}
+                      </option>
+                    );
+                  })}
                 </select>
               </div>
               <div>
@@ -444,25 +539,40 @@ export const BookingsTripsView: React.FC<BookingsTripsViewProps> = ({
               </div>
               <div>
                 <label className="block font-label text-label-md mb-gutter-xs">
-                  Customer GSTIN &amp; Tax Mode
+                  {hasAnyGst ? 'Customer GSTIN & Tax Mode' : 'Customer GSTIN (Optional)'}
                 </label>
                 <div className="flex gap-gutter-sm">
                   <input
                     type="text"
                     value={gstin}
                     onChange={(e) => setGstin(e.target.value.toUpperCase())}
+                    placeholder={hasAnyGst ? 'e.g. 33AAACL1234F1Z5' : 'Optional'}
                     className="flex-1 rounded-md border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-low dark:bg-dark-surface-container-high px-gutter-md py-gutter-sm font-mono text-mono-sm"
                   />
-                  <select
-                    value={gstType}
-                    onChange={(e) =>
-                      setGstType(e.target.value as 'intra' | 'inter')
-                    }
-                    className="rounded-md border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-low dark:bg-dark-surface-container-high px-gutter-sm py-gutter-sm font-label text-label-sm"
-                  >
-                    <option value="intra">CGST+SGST</option>
-                    <option value="inter">IGST</option>
-                  </select>
+                  {hasAnyGst ? (
+                    <select
+                      value={gstType}
+                      onChange={(e) =>
+                        setGstType(e.target.value as 'intra' | 'inter')
+                      }
+                      className="rounded-md border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-low dark:bg-dark-surface-container-high px-gutter-sm py-gutter-sm font-label text-label-sm"
+                    >
+                      {hasIntra && (
+                        <option value="intra">
+                          CGST+SGST ({intraRate}%)
+                        </option>
+                      )}
+                      {hasInter && (
+                        <option value="inter">
+                          IGST ({igstRate}%)
+                        </option>
+                      )}
+                    </select>
+                  ) : (
+                    <span className="inline-flex items-center px-3 rounded-md border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container dark:bg-dark-surface-container font-label text-[11px] text-light-on-surface-variant dark:text-dark-on-surface-variant whitespace-nowrap">
+                      No GST (0%)
+                    </span>
+                  )}
                 </div>
               </div>
               <div>
@@ -534,7 +644,11 @@ export const BookingsTripsView: React.FC<BookingsTripsViewProps> = ({
                 </div>
                 <div className="flex justify-between">
                   <span className="opacity-80">
-                    GST (12% GTA · {gstType === 'intra' ? '6%+6%' : 'IGST'})
+                    {!hasAnyGst
+                      ? 'GST (Disabled in Profile · 0%)'
+                      : gstType === 'intra'
+                        ? `GST (${intraRate}% · ${cgstRate}%+${sgstRate}%)`
+                        : `IGST (${igstRate}%)`}
                   </span>
                   <span className="tabular-nums">{formatINR(gstAmount)}</span>
                 </div>
@@ -593,21 +707,67 @@ export const BookingsTripsView: React.FC<BookingsTripsViewProps> = ({
                 Consignee: {trip.consignee} · Driver Step: {trip.driverStep}
               </p>
               <div className="pt-gutter-sm border-t border-light-outline-variant dark:border-dark-outline-variant flex flex-wrap items-center justify-between gap-gutter-sm">
-                <select
-                  aria-label={`Update status for ${trip.bookingCode}`}
-                  value={trip.status}
-                  onChange={(e) =>
-                    onUpdateTripStatus(trip.id, e.target.value as TripStatus)
-                  }
-                  className="rounded-md border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-low dark:bg-dark-surface-container-high px-gutter-sm py-gutter-xs font-label text-label-sm"
-                >
-                  <option value="Loading at Dock 3">Loading at Dock 3</option>
-                  <option value="Dispatched">Dispatched</option>
-                  <option value="On Time">On Time</option>
-                  <option value="Toll Delay">Toll Delay</option>
-                  <option value="Breakdown">Breakdown</option>
-                  <option value="Delivered">Delivered</option>
-                </select>
+                <div className="flex flex-wrap items-center gap-gutter-sm">
+                  {(() => {
+                    const nextStep = getNextPrimaryStatus(trip.status);
+                    const currentRank = TRIP_STATUS_ORDER[trip.status] ?? 0;
+                    return (
+                      <>
+                        {nextStep && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setPendingStatusChange({
+                                trip,
+                                nextStatus: nextStep.status,
+                              })
+                            }
+                            className="px-gutter-md py-gutter-xs rounded-md bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary font-label text-label-sm hover:opacity-90 transition-opacity whitespace-nowrap"
+                          >
+                            {nextStep.label}
+                          </button>
+                        )}
+                        {trip.status !== 'Delivered' && (
+                          <select
+                            aria-label={`Update status for ${trip.bookingCode}`}
+                            value={trip.status}
+                            onChange={(e) => {
+                              const target = e.target.value as TripStatus;
+                              if (target === trip.status) return;
+                              setPendingStatusChange({ trip, nextStatus: target });
+                            }}
+                            className="rounded-md border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-low dark:bg-dark-surface-container-high px-gutter-sm py-gutter-xs font-label text-label-sm"
+                          >
+                            {(
+                              [
+                                'Loading at Dock 3',
+                                'Dispatched',
+                                'On Time',
+                                'Toll Delay',
+                                'Breakdown',
+                                'Delivered',
+                              ] as TripStatus[]
+                            ).map((st) => (
+                              <option
+                                key={st}
+                                value={st}
+                                disabled={TRIP_STATUS_ORDER[st] < currentRank}
+                              >
+                                {st}
+                                {TRIP_STATUS_ORDER[st] < currentRank ? ' (Locked)' : ''}
+                              </option>
+                            ))}
+                          </select>
+                        )}
+                        {trip.status === 'Delivered' && (
+                          <span className="font-label text-label-sm text-light-success dark:text-dark-success">
+                            Trip Completed (Locked)
+                          </span>
+                        )}
+                      </>
+                    );
+                  })()}
+                </div>
 
                 <button
                   type="button"
@@ -783,6 +943,71 @@ export const BookingsTripsView: React.FC<BookingsTripsViewProps> = ({
                 Open GST Invoices Ledger
               </button>
             </article>
+          </div>
+        </div>
+      )}
+
+      {/* Ordered Trip Status Confirmation Modal */}
+      {pendingStatusChange && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm p-gutter-md"
+        >
+          <div className="w-full max-w-md rounded-xl bg-light-surface-container-lowest dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant shadow-2xl p-gutter-xl flex flex-col gap-gutter-md">
+            <div>
+              <p className="font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                {pendingStatusChange.trip.bookingCode}
+              </p>
+              <h3 className="font-headline text-headline-sm mt-1">
+                Confirm Status Update
+              </h3>
+            </div>
+            <p className="font-body text-body-md text-light-on-surface-variant dark:text-dark-on-surface-variant">
+              Move this trip from{' '}
+              <strong className="text-light-on-surface dark:text-dark-on-surface">
+                {pendingStatusChange.trip.status}
+              </strong>{' '}
+              to{' '}
+              <strong className="text-light-on-surface dark:text-dark-on-surface">
+                {pendingStatusChange.nextStatus}
+              </strong>
+              ?
+            </p>
+            <div className="p-gutter-sm rounded-md bg-light-surface-container-low dark:bg-dark-surface-container-high font-body text-body-sm">
+              {pendingStatusChange.nextStatus === 'Delivered'
+                ? `This completes the trip and releases ${pendingStatusChange.trip.vehicleReg} & ${pendingStatusChange.trip.driverName} as Available.`
+                : `Previous stages will be locked so this trip moves forward cleanly.`}
+            </div>
+            <div className="flex justify-end gap-gutter-sm pt-gutter-xs">
+              <button
+                type="button"
+                disabled={isUpdatingStatus}
+                onClick={() => setPendingStatusChange(null)}
+                className="px-gutter-lg py-gutter-xs rounded-md border border-light-outline-variant dark:border-dark-outline-variant font-label text-label-md"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={isUpdatingStatus}
+                onClick={async () => {
+                  setIsUpdatingStatus(true);
+                  try {
+                    await onUpdateTripStatus(
+                      pendingStatusChange.trip.id,
+                      pendingStatusChange.nextStatus
+                    );
+                    setPendingStatusChange(null);
+                  } finally {
+                    setIsUpdatingStatus(false);
+                  }
+                }}
+                className="px-gutter-lg py-gutter-xs rounded-md bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary font-label text-label-md disabled:opacity-60"
+              >
+                {isUpdatingStatus ? 'Updating...' : 'Confirm Move'}
+              </button>
+            </div>
           </div>
         </div>
       )}

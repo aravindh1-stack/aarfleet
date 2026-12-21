@@ -11,6 +11,7 @@ import { HubsView } from './components/views/HubsView';
 import { IntegrationsSettingsView } from './components/views/IntegrationsSettingsView';
 import { LandingPageView } from './components/views/LandingPageView';
 import { LeadsView } from './components/views/LeadsView';
+import { LegalPageView } from './components/views/LegalPageView';
 import { LoginGatewayView } from './components/views/LoginGatewayView';
 import { LogsBillingView } from './components/views/LogsBillingView';
 import { OfficeDashboardView } from './components/views/OfficeDashboardView';
@@ -47,6 +48,7 @@ import {
   toggleIntegrationDb,
   updateBookingStatusDb,
   updateCompanySettingsDb,
+  updateDriverDb,
   updateLeadStageDb,
   upsertDriverAttendanceDb,
 } from './services/supabaseFleetService';
@@ -74,6 +76,8 @@ import type {
 interface ParsedRoute {
   area:
     | 'landing'
+    | 'privacy'
+    | 'terms'
     | 'signup'
     | 'login'
     | 'auth-callback'
@@ -101,6 +105,19 @@ function parsePathname(pathname: string): ParsedRoute {
   if (clean === '/') {
     return {
       area: 'landing',
+      officeView: 'office-dashboard',
+      bookingTab: 'create',
+      driverTab: 'directory',
+      logsTab: 'duty',
+      integrationsTab: 'integrations',
+      driverRoute: '/driver/home',
+      superAdminRoute: baseSuperAdmin,
+    };
+  }
+
+  if (clean === '/privacy' || clean === '/terms') {
+    return {
+      area: clean === '/privacy' ? 'privacy' : 'terms',
       officeView: 'office-dashboard',
       bookingTab: 'create',
       driverTab: 'directory',
@@ -579,7 +596,7 @@ export default function App() {
   useEffect(() => {
     if (!authReady) return;
     const clean = pathname.split('?')[0].split('#')[0].replace(/\/+$/, '') || '/';
-    if (clean === '/auth/callback') return;
+    if (clean === '/auth/callback' || clean === '/privacy' || clean === '/terms') return;
 
     if (authContext.status === 'unauthenticated') {
       if (
@@ -808,7 +825,15 @@ export default function App() {
         state.company.company_id,
         state.company.invoice_prefix,
         { trips: state.trips.length, invoices: state.invoices.length },
-        payload
+        payload,
+        {
+          cgst_enabled: state.company.cgst_enabled,
+          cgst_rate: state.company.cgst_rate,
+          sgst_enabled: state.company.sgst_enabled,
+          sgst_rate: state.company.sgst_rate,
+          igst_enabled: state.company.igst_enabled,
+          igst_rate: state.company.igst_rate,
+        }
       );
       setState((prev) => ({
         ...prev,
@@ -825,6 +850,14 @@ export default function App() {
   };
 
   const handleUpdateTripStatus = async (tripId: string, status: TripStatus) => {
+    const syncedStep: DriverTripStep =
+      status === 'Loading at Dock 3'
+        ? 'Loading'
+        : status === 'Dispatched'
+          ? 'Accepted'
+          : status === 'Delivered'
+            ? 'Delivered'
+            : 'En Route';
     try {
       await updateBookingStatusDb(
         state.company.company_id,
@@ -833,7 +866,11 @@ export default function App() {
       );
       setState((prev) => ({
         ...prev,
-        trips: prev.trips.map((t) => (t.id === tripId ? { ...t, status } : t)),
+        trips: prev.trips.map((t) =>
+          t.id === tripId
+            ? { ...t, status, driverStep: syncedStep }
+            : t
+        ),
       }));
       showToast(`Trip status updated to ${status}`);
     } catch (err) {
@@ -950,6 +987,46 @@ export default function App() {
     }
   };
 
+  const handleEditDriver = async (
+    driverId: string,
+    payload: {
+      name: string;
+      mobile: string;
+      licenseNumber: string;
+      licenseExpiry: string;
+      salaryType: 'monthly' | 'trip_based';
+      baseSalary: number;
+      assignedVehicleReg: string;
+    }
+  ) => {
+    try {
+      const updated = await updateDriverDb(
+        state.company.company_id,
+        driverId,
+        payload
+      );
+      setState((prev) => ({
+        ...prev,
+        drivers: prev.drivers.map((d) =>
+          d.id === driverId
+            ? {
+                ...d,
+                name: payload.name,
+                mobile: payload.mobile,
+                licenseNumber: payload.licenseNumber,
+                licenseExpiry: payload.licenseExpiry,
+                salaryPackage: updated.salaryPackage,
+                assignedVehicle: updated.assignedVehicleReg,
+              }
+            : d
+        ),
+      }));
+      showToast(`Updated driver ${payload.name}`);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Failed to update driver.');
+    }
+  };
+
   const handleToggleDriverAccountStatus = async (driverId: string) => {
     const target = state.drivers.find((d) => d.id === driverId);
     if (!target) return;
@@ -968,6 +1045,42 @@ export default function App() {
       );
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Failed to update driver status.');
+    }
+  };
+
+  const handleSetDriverAttendanceDate = async (
+    driverId: string,
+    dateIso: string,
+    status: AttendanceStatus
+  ) => {
+    const drv = state.drivers.find((d) => d.id === driverId);
+    try {
+      const saved = await upsertDriverAttendanceDb(
+        state.company.company_id,
+        driverId,
+        status,
+        undefined,
+        dateIso
+      );
+      setState((prev) => {
+        const exists = prev.attendance.some(
+          (a) => a.driverId === driverId && a.date === dateIso
+        );
+        const updated = exists
+          ? prev.attendance.map((item) =>
+              item.driverId === driverId && item.date === dateIso
+                ? { ...saved, driverName: drv?.name || item.driverName }
+                : item
+            )
+          : [
+              { ...saved, driverName: drv?.name || 'Driver' },
+              ...prev.attendance,
+            ];
+        return { ...prev, attendance: updated };
+      });
+      showToast(`Marked ${drv?.name || 'Driver'} as ${status} (${dateIso})`);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Failed to save attendance.');
     }
   };
 
@@ -1392,6 +1505,17 @@ export default function App() {
     );
   }
 
+  if (parsed.area === 'privacy' || parsed.area === 'terms') {
+    return (
+      <LegalPageView
+        page={parsed.area}
+        isDark={isDark}
+        onToggleTheme={handleToggleTheme}
+        onNavigateRoute={navigateRoute}
+      />
+    );
+  }
+
   if (parsed.area === 'signup') {
     const prefillGoogleUser =
       authContext.status === 'unassigned'
@@ -1634,7 +1758,7 @@ export default function App() {
           onLogout={handleLogout}
         />
 
-        <main className="flex-1 p-gutter-lg pb-24 lg:p-page-margin max-w-[1440px] w-full mx-auto">
+        <main className="flex-1 w-full px-gutter-lg lg:px-gutter-xl py-gutter-lg pb-24 lg:pb-gutter-xl">
           {isWorkspaceLoading && (
             <div className="mb-gutter-md px-gutter-md py-gutter-xs rounded-md bg-light-surface-container dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant font-label text-label-sm text-light-on-surface-variant dark:text-dark-on-surface-variant flex items-center gap-2">
               <span className="inline-block w-2 h-2 rounded-full bg-light-primary dark:bg-dark-primary animate-pulse" />
@@ -1673,6 +1797,7 @@ export default function App() {
                 vehicles={state.vehicles}
                 drivers={state.drivers}
                 hubs={state.hubs}
+                company={state.company}
                 prefillDraft={bookingPrefill}
                 onNavigateOffice={(path) => navigateRoute(path)}
                 onCreateBooking={handleCreateBooking}
@@ -1710,6 +1835,8 @@ export default function App() {
                 onResetDriverPassword={handleResetDriverPassword}
                 onToggleDriverAccountStatus={handleToggleDriverAccountStatus}
                 onUpdateAttendanceStatus={handleUpdateAttendanceStatus}
+                onSetDriverAttendanceDate={handleSetDriverAttendanceDate}
+                onEditDriver={handleEditDriver}
               />
             )}
 
@@ -1739,6 +1866,8 @@ export default function App() {
                 invoices={state.invoices}
                 fuelLogs={state.fuelLogs}
                 trips={state.trips}
+                dutyLogs={state.dutyLogs}
+                vehicles={state.vehicles}
               />
             )}
 

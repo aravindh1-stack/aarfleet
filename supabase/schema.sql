@@ -21,6 +21,7 @@ CREATE TABLE IF NOT EXISTS public.companies (
   plan_tier TEXT NOT NULL DEFAULT 'starter',
   status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'suspended')),
   expiry_alert_days INTEGER NOT NULL DEFAULT 15,
+  tax_config JSONB NOT NULL DEFAULT '{"cgst_enabled":true,"cgst_rate":6,"cgst_code":"996511","sgst_enabled":true,"sgst_rate":6,"sgst_code":"996511","igst_enabled":true,"igst_rate":12,"igst_code":"996511"}'::jsonb,
   created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 

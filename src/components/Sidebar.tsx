@@ -70,7 +70,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
     }`;
 
   const subBtnClass = (active: boolean) =>
-    `w-full text-left px-gutter-md py-gutter-xs rounded-sm font-label text-label-md transition-colors duration-state-change truncate ${
+    `w-full text-left px-3 py-2 rounded-md font-label text-label-md transition-colors duration-state-change truncate ${
       active
         ? 'bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary'
         : 'text-light-on-surface-variant dark:text-dark-on-surface-variant hover:bg-light-surface-container dark:hover:bg-dark-surface-container'
@@ -78,15 +78,13 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
   const labelHidden = isDesktopCollapsed ? 'lg:hidden' : '';
 
-  const isBookingExpanded =
-    expandedBranches['bookings-trips'] || currentView === 'bookings-trips';
-  const isDriverExpanded =
-    expandedBranches['drivers-attendance'] || currentView === 'drivers-attendance';
-  const isLogsExpanded =
-    expandedBranches['logs-billing'] || currentView === 'logs-billing';
-  const isIntegrationsExpanded =
-    expandedBranches['integrations-settings'] ||
-    currentView === 'integrations-settings';
+  const sectionLabelClass = `px-3 pt-3 pb-1 text-[10px] font-label uppercase tracking-wider text-light-on-surface-variant/70 dark:text-dark-on-surface-variant/70 ${labelHidden}`;
+
+  const isDriverExpanded = Boolean(expandedBranches['drivers-attendance']);
+  const isLogsExpanded = Boolean(expandedBranches['logs-billing']);
+  const isIntegrationsExpanded = Boolean(expandedBranches['integrations-settings']);
+
+  const subMenuWrapClass = `pl-4 ml-5 border-l-2 border-light-outline-variant/70 dark:border-dark-outline-variant/70 flex flex-col gap-1.5 mt-2 mb-2 ${labelHidden}`;
 
   return (
     <>
@@ -101,8 +99,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
       <aside
         id="app-sidebar"
         className={`fixed lg:sticky top-0 left-0 z-50 ${
-          isDesktopCollapsed ? 'lg:w-20' : 'lg:w-64'
-        } w-64 min-h-screen lg:h-screen shrink-0 bg-light-surface-container-lowest/95 dark:bg-dark-surface-container-low/95 backdrop-blur-md border-r border-light-outline-variant dark:border-dark-outline-variant flex flex-col justify-between transition-all duration-surface-enter ${
+          isDesktopCollapsed ? 'lg:w-20' : 'lg:w-[272px]'
+        } w-[272px] min-h-screen lg:h-screen shrink-0 bg-light-surface-container-lowest/95 dark:bg-dark-surface-container-low/95 backdrop-blur-md border-r border-light-outline-variant dark:border-dark-outline-variant flex flex-col justify-between transition-all duration-surface-enter ${
           isMobileOpen ? 'translate-x-0' : '-translate-x-full lg:translate-x-0'
         }`}
       >
@@ -147,15 +145,18 @@ export const Sidebar: React.FC<SidebarProps> = ({
               type="button"
               onClick={onCloseMobile}
               aria-label="Close navigation"
-              className="lg:hidden p-gutter-xs rounded-md text-light-on-surface-variant dark:text-dark-on-surface-variant hover:bg-light-surface-container dark:hover:bg-dark-surface-container"
+              className="lg:hidden inline-flex items-center justify-center w-8 h-8 rounded-md border border-light-outline-variant dark:border-dark-outline-variant text-light-on-surface-variant dark:text-dark-on-surface-variant hover:bg-light-surface-container dark:hover:bg-dark-surface-container transition-colors shrink-0"
             >
-              <span className="material-symbols-outlined text-[20px]" aria-hidden="true">
+              <span className="material-symbols-outlined text-[18px]" aria-hidden="true">
                 close
               </span>
             </button>
           </div>
 
-          <nav aria-label="Primary Navigation" className="flex flex-col gap-gutter-xs">
+          <nav aria-label="Primary Navigation" className="flex flex-col gap-1">
+            {/* Operations */}
+            <p className={sectionLabelClass}>Operations</p>
+
             {/* 1. Office Dashboard */}
             <button
               type="button"
@@ -169,100 +170,55 @@ export const Sidebar: React.FC<SidebarProps> = ({
               <span className={`truncate ${labelHidden}`}>Office Dashboard</span>
             </button>
 
-            {/* 2. Leads */}
+            {/* 2. Active Loads & Trips (First check running loads!) */}
             <button
               type="button"
-              onClick={() => onNavigateOffice('/office/leads')}
-              title="Leads"
-              className={navBtnClass(currentView === 'leads')}
-            >
-              <span className="material-symbols-outlined text-[18px] shrink-0" aria-hidden="true">
-                leaderboard
-              </span>
-              <span className={`truncate ${labelHidden}`}>Leads</span>
-            </button>
-
-            {/* 3. Bookings & Trips (Expandable) */}
-            <div>
-              <button
-                type="button"
-                onClick={() => onToggleBranch('bookings-trips', '/office/bookings/new')}
-                title="Bookings & Trips"
-                className={branchBtnClass(currentView === 'bookings-trips')}
-              >
-                <span className="material-symbols-outlined text-[18px] shrink-0" aria-hidden="true">
-                  add_road
-                </span>
-                <span className={`truncate ${labelHidden}`}>Bookings &amp; Trips</span>
-                <span
-                  className={`material-symbols-outlined text-[16px] ml-auto shrink-0 ${labelHidden}`}
-                  aria-hidden="true"
-                >
-                  {isBookingExpanded ? 'expand_more' : 'chevron_right'}
-                </span>
-              </button>
-              {isBookingExpanded && (
-                <div
-                  className={`pl-gutter-md ml-gutter-lg border-l border-light-outline-variant dark:border-dark-outline-variant flex flex-col gap-gutter-xs mt-gutter-xs ${labelHidden}`}
-                >
-                  <button
-                    type="button"
-                    onClick={() => onNavigateOffice('/office/bookings/new')}
-                    className={subBtnClass(
-                      currentView === 'bookings-trips' && bookingTab === 'create'
-                    )}
-                  >
-                    Booking Engine
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => onNavigateOffice('/office/bookings/queue')}
-                    className={subBtnClass(
-                      currentView === 'bookings-trips' && bookingTab === 'next'
-                    )}
-                  >
-                    Next Booking &amp; Dest.
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      onNavigateOffice(`/office/bookings/${selectedBookingId || 'trip-1'}`)
-                    }
-                    className={subBtnClass(
-                      currentView === 'bookings-trips' && bookingTab === 'details'
-                    )}
-                  >
-                    Booking &amp; Bill Details
-                  </button>
-                </div>
+              onClick={() => onNavigateOffice('/office/bookings/queue')}
+              title="Active Loads & Trips"
+              className={navBtnClass(
+                currentView === 'bookings-trips' && bookingTab === 'next'
               )}
-            </div>
-
-            {/* 4. Fleet & Vehicles */}
-            <button
-              type="button"
-              onClick={() => onNavigateOffice('/office/fleet')}
-              title="Fleet & Vehicles"
-              className={navBtnClass(currentView === 'fleet-management')}
             >
               <span className="material-symbols-outlined text-[18px] shrink-0" aria-hidden="true">
-                local_shipping
+                route
               </span>
-              <span className={`truncate ${labelHidden}`}>Fleet &amp; Vehicles</span>
+              <span className={`truncate ${labelHidden}`}>Active Loads &amp; Trips</span>
             </button>
 
-            {/* 4b. Hubs & Branches */}
+            {/* 3. New Load Booking */}
             <button
               type="button"
-              onClick={() => onNavigateOffice('/office/hubs')}
-              title="Hubs & Areas"
-              className={navBtnClass(currentView === 'hubs')}
+              onClick={() => onNavigateOffice('/office/bookings/new')}
+              title="New Load Booking"
+              className={navBtnClass(
+                currentView === 'bookings-trips' && bookingTab === 'create'
+              )}
             >
               <span className="material-symbols-outlined text-[18px] shrink-0" aria-hidden="true">
-                location_on
+                add_circle
               </span>
-              <span className={`truncate ${labelHidden}`}>Hubs &amp; Areas</span>
+              <span className={`truncate ${labelHidden}`}>New Load Booking</span>
             </button>
+
+            {/* 4. Trip & Bill Details */}
+            <button
+              type="button"
+              onClick={() =>
+                onNavigateOffice(`/office/bookings/${selectedBookingId || 'trip-1'}`)
+              }
+              title="Trip & Bill Details"
+              className={navBtnClass(
+                currentView === 'bookings-trips' && bookingTab === 'details'
+              )}
+            >
+              <span className="material-symbols-outlined text-[18px] shrink-0" aria-hidden="true">
+                description
+              </span>
+              <span className={`truncate ${labelHidden}`}>Trip &amp; Bill Details</span>
+            </button>
+
+            {/* People & Fleet */}
+            <p className={sectionLabelClass}>People &amp; Fleet</p>
 
             {/* 5. Drivers & Attendance (Expandable) */}
             <div>
@@ -284,9 +240,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 </span>
               </button>
               {isDriverExpanded && (
-                <div
-                  className={`pl-gutter-md ml-gutter-lg border-l border-light-outline-variant dark:border-dark-outline-variant flex flex-col gap-gutter-xs mt-gutter-xs ${labelHidden}`}
-                >
+                <div className={subMenuWrapClass}>
                   <button
                     type="button"
                     onClick={() => onNavigateOffice('/office/drivers')}
@@ -318,7 +272,49 @@ export const Sidebar: React.FC<SidebarProps> = ({
               )}
             </div>
 
-            {/* 6. Logs & Billing (Expandable) */}
+            {/* 6. Fleet & Vehicles */}
+            <button
+              type="button"
+              onClick={() => onNavigateOffice('/office/fleet')}
+              title="Fleet & Vehicles"
+              className={navBtnClass(currentView === 'fleet-management')}
+            >
+              <span className="material-symbols-outlined text-[18px] shrink-0" aria-hidden="true">
+                local_shipping
+              </span>
+              <span className={`truncate ${labelHidden}`}>Fleet &amp; Vehicles</span>
+            </button>
+
+            {/* 7. Hubs & Areas */}
+            <button
+              type="button"
+              onClick={() => onNavigateOffice('/office/hubs')}
+              title="Hubs & Areas"
+              className={navBtnClass(currentView === 'hubs')}
+            >
+              <span className="material-symbols-outlined text-[18px] shrink-0" aria-hidden="true">
+                location_on
+              </span>
+              <span className={`truncate ${labelHidden}`}>Hubs &amp; Areas</span>
+            </button>
+
+            {/* Business & Finance */}
+            <p className={sectionLabelClass}>Business &amp; Finance</p>
+
+            {/* 8. Leads */}
+            <button
+              type="button"
+              onClick={() => onNavigateOffice('/office/leads')}
+              title="Leads"
+              className={navBtnClass(currentView === 'leads')}
+            >
+              <span className="material-symbols-outlined text-[18px] shrink-0" aria-hidden="true">
+                leaderboard
+              </span>
+              <span className={`truncate ${labelHidden}`}>Leads</span>
+            </button>
+
+            {/* 9. Logs & Billing (Expandable) */}
             <div>
               <button
                 type="button"
@@ -338,9 +334,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 </span>
               </button>
               {isLogsExpanded && (
-                <div
-                  className={`pl-gutter-md ml-gutter-lg border-l border-light-outline-variant dark:border-dark-outline-variant flex flex-col gap-gutter-xs mt-gutter-xs ${labelHidden}`}
-                >
+                <div className={subMenuWrapClass}>
                   <button
                     type="button"
                     onClick={() => onNavigateOffice('/office/logs/duty')}
@@ -409,9 +403,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 </span>
               </button>
               {isIntegrationsExpanded && (
-                <div
-                  className={`pl-gutter-md ml-gutter-lg border-l border-light-outline-variant dark:border-dark-outline-variant flex flex-col gap-gutter-xs mt-gutter-xs ${labelHidden}`}
-                >
+                <div className={subMenuWrapClass}>
                   <button
                     type="button"
                     onClick={() => onNavigateOffice('/office/integrations')}
@@ -430,7 +422,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                         integrationsTab === 'settings'
                     )}
                   >
-                    Company Settings
+                    Profile &amp; Settings
                   </button>
                 </div>
               )}

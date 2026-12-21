@@ -369,7 +369,27 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({
             </span>
           </div>
 
-          <div className="flex items-center gap-gutter-lg font-label text-label-md">
+          <div className="flex flex-wrap items-center gap-gutter-lg font-label text-label-md">
+            <a
+              href="/privacy"
+              onClick={(e) => {
+                e.preventDefault();
+                onNavigateRoute('/privacy');
+              }}
+              className="text-light-on-surface-variant dark:text-dark-on-surface-variant hover:text-light-on-surface dark:hover:text-dark-on-surface"
+            >
+              Privacy Policy
+            </a>
+            <a
+              href="/terms"
+              onClick={(e) => {
+                e.preventDefault();
+                onNavigateRoute('/terms');
+              }}
+              className="text-light-on-surface-variant dark:text-dark-on-surface-variant hover:text-light-on-surface dark:hover:text-dark-on-surface"
+            >
+              Terms of Service
+            </a>
             <button
               type="button"
               onClick={() => onNavigateRoute('/login')}

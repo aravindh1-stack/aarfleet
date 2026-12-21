@@ -690,6 +690,7 @@ export async function loadWorkspaceState(user: AuthUser): Promise<FleetAppState>
     throw new Error(cmpErr?.message || 'Failed to load company workspace.');
   }
 
+  const taxCfg = (companyRow.tax_config || {}) as Record<string, any>;
   const company: CompanyWorkspace = {
     company_id: companyRow.id,
     name: companyRow.name,
@@ -700,6 +701,15 @@ export async function loadWorkspaceState(user: AuthUser): Promise<FleetAppState>
     fc_alert_days: companyRow.expiry_alert_days ?? 15,
     permit_alert_days: companyRow.expiry_alert_days ?? 15,
     min_mileage_km_l: 3.2,
+    cgst_enabled: taxCfg.cgst_enabled ?? true,
+    cgst_rate: taxCfg.cgst_rate ?? 6,
+    cgst_code: taxCfg.cgst_code ?? '996511',
+    sgst_enabled: taxCfg.sgst_enabled ?? true,
+    sgst_rate: taxCfg.sgst_rate ?? 6,
+    sgst_code: taxCfg.sgst_code ?? '996511',
+    igst_enabled: taxCfg.igst_enabled ?? true,
+    igst_rate: taxCfg.igst_rate ?? 12,
+    igst_code: taxCfg.igst_code ?? '996511',
   };
 
   if (user.role === 'driver') {
@@ -745,6 +755,7 @@ export async function loadWorkspaceState(user: AuthUser): Promise<FleetAppState>
       company_id: a.company_id,
       driverId: a.driver_id,
       driverName: driverMap.get(a.driver_id)?.name || user.name,
+      date: a.date,
       checkIn: formatTimeShort(a.check_in_at),
       checkOut: formatTimeShort(a.check_out_at),
       shift: 'Morning Shift',
@@ -911,6 +922,7 @@ export async function loadWorkspaceState(user: AuthUser): Promise<FleetAppState>
     company_id: a.company_id,
     driverId: a.driver_id,
     driverName: driverById.get(a.driver_id)?.name || 'Driver',
+    date: a.date,
     checkIn: formatTimeShort(a.check_in_at),
     checkOut: formatTimeShort(a.check_out_at),
     shift: 'Morning Shift',
@@ -1164,6 +1176,14 @@ export async function createBookingWithInvoiceDb(
     advancePaid: number;
     driverBatta: number;
     gstType: 'intra' | 'inter';
+  },
+  taxConfig?: {
+    cgst_enabled?: boolean;
+    cgst_rate?: number;
+    sgst_enabled?: boolean;
+    sgst_rate?: number;
+    igst_enabled?: boolean;
+    igst_rate?: number;
   }
 ): Promise<{ trip: BookingTrip; invoice: GstInvoice }> {
   const client = requireSupabase();
@@ -1178,7 +1198,20 @@ export async function createBookingWithInvoiceDb(
     .maybeSingle();
 
   const subtotal = payload.baseFreight + payload.fastagToll;
-  const gstAmount = Math.round(subtotal * 0.12);
+  const cgstRate =
+    (taxConfig?.cgst_enabled ?? true) ? (taxConfig?.cgst_rate ?? 6) : 0;
+  const sgstRate =
+    (taxConfig?.sgst_enabled ?? true) ? (taxConfig?.sgst_rate ?? 6) : 0;
+  const igstRate =
+    (taxConfig?.igst_enabled ?? true) ? (taxConfig?.igst_rate ?? 12) : 0;
+
+  const cgst =
+    payload.gstType === 'intra' ? Math.round((subtotal * cgstRate) / 100) : 0;
+  const sgst =
+    payload.gstType === 'intra' ? Math.round((subtotal * sgstRate) / 100) : 0;
+  const igst =
+    payload.gstType === 'inter' ? Math.round((subtotal * igstRate) / 100) : 0;
+  const gstAmount = cgst + sgst + igst;
   const totalPayable = subtotal + gstAmount;
   const advancePaid = Math.min(totalPayable, Math.max(0, payload.advancePaid || 0));
   const driverBatta = Math.max(0, payload.driverBatta || 0);
@@ -1211,10 +1244,6 @@ export async function createBookingWithInvoiceDb(
     throw new Error(bkgErr?.message || 'Failed to create booking.');
   }
 
-  const halfGst = Math.round(gstAmount / 2);
-  const cgst = payload.gstType === 'intra' ? halfGst : 0;
-  const sgst = payload.gstType === 'intra' ? gstAmount - halfGst : 0;
-  const igst = payload.gstType === 'inter' ? gstAmount : 0;
   const invoiceNumber = `${invoicePrefix}${401 + existingCount.invoices}`;
 
   const { data: inv, error: invErr } = await client
@@ -1494,16 +1523,17 @@ export async function upsertDriverAttendanceDb(
   companyId: string,
   driverId: string,
   status: AttendanceStatus,
-  action?: 'in' | 'out'
+  action?: 'in' | 'out',
+  dateIso?: string
 ): Promise<AttendanceRecord> {
   const client = requireSupabase();
-  const today = new Date().toISOString().slice(0, 10);
+  const targetDate = dateIso || new Date().toISOString().slice(0, 10);
   const nowIso = new Date().toISOString();
 
   const payload: Record<string, any> = {
     company_id: companyId,
     driver_id: driverId,
-    date: today,
+    date: targetDate,
     status: mapAttendanceToDb(status),
   };
 
@@ -1529,6 +1559,7 @@ export async function upsertDriverAttendanceDb(
     company_id: data.company_id,
     driverId: data.driver_id,
     driverName: '',
+    date: data.date,
     checkIn: formatTimeShort(data.check_in_at),
     checkOut: formatTimeShort(data.check_out_at),
     shift: 'Morning Shift',
@@ -1758,8 +1789,76 @@ export async function updateCompanySettingsDb(updated: CompanyWorkspace): Promis
       state_code: updated.state_code || null,
       invoice_prefix: updated.invoice_prefix,
       expiry_alert_days: updated.fc_alert_days,
+      tax_config: {
+        cgst_enabled: updated.cgst_enabled ?? true,
+        cgst_rate: updated.cgst_rate ?? 6,
+        cgst_code: updated.cgst_code ?? '996511',
+        sgst_enabled: updated.sgst_enabled ?? true,
+        sgst_rate: updated.sgst_rate ?? 6,
+        sgst_code: updated.sgst_code ?? '996511',
+        igst_enabled: updated.igst_enabled ?? true,
+        igst_rate: updated.igst_rate ?? 12,
+        igst_code: updated.igst_code ?? '996511',
+      },
     })
     .eq('id', updated.company_id);
 
   if (error) throw new Error(error.message);
+}
+
+export async function updateDriverDb(
+  companyId: string,
+  driverId: string,
+  payload: {
+    name: string;
+    mobile: string;
+    licenseNumber: string;
+    licenseExpiry: string;
+    salaryType: 'monthly' | 'trip_based';
+    baseSalary: number;
+    assignedVehicleReg: string;
+  }
+): Promise<{
+  assignedVehicleReg: string;
+  salaryPackage: string;
+}> {
+  const client = requireSupabase();
+
+  let assignedVehicleId: string | null = null;
+  if (payload.assignedVehicleReg) {
+    const { data: vehRow } = await client
+      .from('vehicles')
+      .select('id')
+      .eq('company_id', companyId)
+      .eq('reg_number', payload.assignedVehicleReg)
+      .limit(1)
+      .maybeSingle();
+    assignedVehicleId = vehRow?.id || null;
+  }
+
+  const isTripBased = payload.salaryType === 'trip_based';
+  const salaryLabel = isTripBased
+    ? 'Load (Trip) Based'
+    : `₹${Math.max(0, payload.baseSalary).toLocaleString('en-IN')}/mo`;
+
+  const { error } = await client
+    .from('drivers')
+    .update({
+      full_name: payload.name.trim(),
+      phone: payload.mobile.trim(),
+      license_number: payload.licenseNumber.trim(),
+      license_expiry: payload.licenseExpiry || null,
+      salary_type: salaryLabel,
+      base_salary: isTripBased ? 0 : Math.max(0, payload.baseSalary),
+      assigned_vehicle_id: assignedVehicleId,
+    })
+    .eq('id', driverId)
+    .eq('company_id', companyId);
+
+  if (error) throw new Error(error.message);
+
+  return {
+    assignedVehicleReg: payload.assignedVehicleReg || 'Unassigned',
+    salaryPackage: salaryLabel,
+  };
 }

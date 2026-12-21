@@ -44,6 +44,16 @@ export const IntegrationsSettingsView: React.FC<IntegrationsSettingsViewProps> =
   const [fcAlertDays, setFcAlertDays] = useState(company.fc_alert_days);
   const [permitAlertDays, setPermitAlertDays] = useState(company.permit_alert_days);
   const [minMileage, setMinMileage] = useState(company.min_mileage_km_l);
+  const [cgstEnabled, setCgstEnabled] = useState(company.cgst_enabled ?? true);
+  const [cgstRate, setCgstRate] = useState(company.cgst_rate ?? 6);
+  const [cgstCode, setCgstCode] = useState(company.cgst_code ?? '996511');
+  const [sgstEnabled, setSgstEnabled] = useState(company.sgst_enabled ?? true);
+  const [sgstRate, setSgstRate] = useState(company.sgst_rate ?? 6);
+  const [sgstCode, setSgstCode] = useState(company.sgst_code ?? '996511');
+  const [igstEnabled, setIgstEnabled] = useState(company.igst_enabled ?? true);
+  const [igstRate, setIgstRate] = useState(company.igst_rate ?? 12);
+  const [igstCode, setIgstCode] = useState(company.igst_code ?? '996511');
+  const [isSavingSettings, setIsSavingSettings] = useState(false);
 
   useEffect(() => {
     setName(company.name);
@@ -54,6 +64,15 @@ export const IntegrationsSettingsView: React.FC<IntegrationsSettingsViewProps> =
     setFcAlertDays(company.fc_alert_days);
     setPermitAlertDays(company.permit_alert_days);
     setMinMileage(company.min_mileage_km_l);
+    setCgstEnabled(company.cgst_enabled ?? true);
+    setCgstRate(company.cgst_rate ?? 6);
+    setCgstCode(company.cgst_code ?? '996511');
+    setSgstEnabled(company.sgst_enabled ?? true);
+    setSgstRate(company.sgst_rate ?? 6);
+    setSgstCode(company.sgst_code ?? '996511');
+    setIgstEnabled(company.igst_enabled ?? true);
+    setIgstRate(company.igst_rate ?? 12);
+    setIgstCode(company.igst_code ?? '996511');
   }, [company]);
 
   const tabClass = (active: boolean) =>
@@ -63,19 +82,33 @@ export const IntegrationsSettingsView: React.FC<IntegrationsSettingsViewProps> =
         : 'text-light-on-surface-variant dark:text-dark-on-surface-variant hover:text-light-on-surface dark:hover:text-dark-on-surface'
     }`;
 
-  const handleSettingsSubmit = (e: React.FormEvent) => {
+  const handleSettingsSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    onSaveCompanySettings({
-      ...company,
-      name: name.trim() || company.name,
-      hub_city: hubCity.trim() || company.hub_city,
-      gstin: gstin.trim().toUpperCase(),
-      state_code: stateCode.trim(),
-      invoice_prefix: invoicePrefix.trim().toUpperCase(),
-      fc_alert_days: Math.max(1, Number(fcAlertDays)),
-      permit_alert_days: Math.max(1, Number(permitAlertDays)),
-      min_mileage_km_l: Math.max(1, Number(minMileage)),
-    });
+    setIsSavingSettings(true);
+    try {
+      await onSaveCompanySettings({
+        ...company,
+        name: name.trim() || company.name,
+        hub_city: hubCity.trim() || company.hub_city,
+        gstin: gstin.trim().toUpperCase(),
+        state_code: stateCode.trim(),
+        invoice_prefix: invoicePrefix.trim().toUpperCase(),
+        fc_alert_days: Math.max(1, Number(fcAlertDays)),
+        permit_alert_days: Math.max(1, Number(permitAlertDays)),
+        min_mileage_km_l: Math.max(1, Number(minMileage)),
+        cgst_enabled: cgstEnabled,
+        cgst_rate: cgstEnabled ? Math.max(0, Number(cgstRate)) : 0,
+        cgst_code: cgstCode.trim(),
+        sgst_enabled: sgstEnabled,
+        sgst_rate: sgstEnabled ? Math.max(0, Number(sgstRate)) : 0,
+        sgst_code: sgstCode.trim(),
+        igst_enabled: igstEnabled,
+        igst_rate: igstEnabled ? Math.max(0, Number(igstRate)) : 0,
+        igst_code: igstCode.trim(),
+      });
+    } finally {
+      setIsSavingSettings(false);
+    }
   };
 
   return (
@@ -358,12 +391,93 @@ export const IntegrationsSettingsView: React.FC<IntegrationsSettingsViewProps> =
               />
             </div>
 
+            <div className="md:col-span-2 pt-gutter-md border-t border-light-outline-variant dark:border-dark-outline-variant flex flex-col gap-gutter-md">
+              <div>
+                <h3 className="font-title text-title-md">
+                  GST &amp; Tax Controls (Enable / Disable &amp; Codes)
+                </h3>
+                <p className="font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                  Configure once here — turn off any tax if not applicable to your agency.
+                </p>
+              </div>
+
+              {(
+                [
+                  {
+                    label: 'CGST (Intra-state Central)',
+                    enabled: cgstEnabled,
+                    setEnabled: setCgstEnabled,
+                    rate: cgstRate,
+                    setRate: setCgstRate,
+                    code: cgstCode,
+                    setCode: setCgstCode,
+                  },
+                  {
+                    label: 'SGST (Intra-state State)',
+                    enabled: sgstEnabled,
+                    setEnabled: setSgstEnabled,
+                    rate: sgstRate,
+                    setRate: setSgstRate,
+                    code: sgstCode,
+                    setCode: setSgstCode,
+                  },
+                  {
+                    label: 'IGST (Inter-state)',
+                    enabled: igstEnabled,
+                    setEnabled: setIgstEnabled,
+                    rate: igstRate,
+                    setRate: setIgstRate,
+                    code: igstCode,
+                    setCode: setIgstCode,
+                  },
+                ] as const
+              ).map((tax) => (
+                <div
+                  key={tax.label}
+                  className="p-gutter-md rounded-md border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-low dark:bg-dark-surface-container grid grid-cols-1 sm:grid-cols-12 gap-gutter-sm items-center"
+                >
+                  <label className="sm:col-span-5 flex items-center gap-2.5 cursor-pointer font-label text-label-md">
+                    <input
+                      type="checkbox"
+                      checked={tax.enabled}
+                      onChange={(e) => tax.setEnabled(e.target.checked)}
+                      className="w-4 h-4 accent-light-primary dark:accent-dark-primary"
+                    />
+                    <span>{tax.label}</span>
+                  </label>
+                  <div className="sm:col-span-3">
+                    <input
+                      type="number"
+                      step="0.1"
+                      min="0"
+                      disabled={!tax.enabled}
+                      placeholder="Rate %"
+                      value={tax.rate}
+                      onChange={(e) => tax.setRate(Number(e.target.value || 0))}
+                      className="w-full h-9 rounded-md border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-lowest dark:bg-dark-surface-container-high px-3 font-body text-body-sm tabular-nums disabled:opacity-40"
+                    />
+                  </div>
+                  <div className="sm:col-span-4">
+                    <input
+                      type="text"
+                      disabled={!tax.enabled}
+                      placeholder="SAC / Tax Code (e.g. 996511)"
+                      value={tax.code}
+                      onChange={(e) => tax.setCode(e.target.value)}
+                      className="w-full h-9 rounded-md border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-lowest dark:bg-dark-surface-container-high px-3 font-mono text-mono-sm disabled:opacity-40"
+                    />
+                  </div>
+                </div>
+              ))}
+            </div>
+
             <div className="md:col-span-2 flex justify-end pt-gutter-sm">
               <button
                 type="submit"
-                className="px-gutter-xl py-gutter-sm rounded-md bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary font-label text-label-lg"
+                disabled={isSavingSettings}
+                className="px-gutter-xl py-gutter-sm rounded-md bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary font-label text-label-lg disabled:opacity-60"
               >
-                Save Company Settings
+                {isSavingSettings ? 'Saving Settings...' : 'Save Company Settings'}
               </button>
             </div>
           </form>

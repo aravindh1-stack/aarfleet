@@ -47,12 +47,20 @@ interface DriverPortalViewProps {
 }
 
 const DRIVER_TRIP_STEPS: DriverTripStep[] = [
+  'Loading',
   'Accepted',
   'En Route',
   'Reached',
-  'Loading',
   'Delivered',
 ];
+
+const DRIVER_STEP_LABELS: Record<DriverTripStep, string> = {
+  Loading: 'Loading',
+  Accepted: 'Dispatched',
+  'En Route': 'En Route',
+  Reached: 'Reached',
+  Delivered: 'Delivered',
+};
 
 export const DriverPortalView: React.FC<DriverPortalViewProps> = ({
   route,
@@ -74,6 +82,41 @@ export const DriverPortalView: React.FC<DriverPortalViewProps> = ({
   const activeTrip =
     driverTrips.find((t) => t.driverStep !== 'Delivered') || driverTrips[0];
   const latestDuty = driverDutyLogs[0];
+
+  // Start / End Odometer popup tied to Load lifecycle
+  const [tripOdoPrompt, setTripOdoPrompt] = useState<{
+    trip: BookingTrip;
+    nextStep: DriverTripStep;
+    mode: 'start' | 'end';
+  } | null>(null);
+  const [promptOdoKm, setPromptOdoKm] = useState('');
+  const [promptFuelRange, setPromptFuelRange] = useState('');
+  const [isUpdatingStep, setIsUpdatingStep] = useState(false);
+
+  // En-route fuel fill popup tied directly to active load
+  const [enRouteFuelTrip, setEnRouteFuelTrip] = useState<BookingTrip | null>(null);
+  const [erLiters, setErLiters] = useState('');
+  const [erCost, setErCost] = useState('');
+  const [erStation, setErStation] = useState('');
+  const [isSavingErFuel, setIsSavingErFuel] = useState(false);
+
+  const handleRequestTripStep = (trip: BookingTrip, nextStep: DriverTripStep) => {
+    if (nextStep === 'Accepted') {
+      const lastEnd = driverDutyLogs.find((d) => d.vehicleReg === trip.vehicleReg)?.endKm;
+      setPromptOdoKm(lastEnd ? String(lastEnd) : '');
+      setPromptFuelRange('');
+      setTripOdoPrompt({ trip, nextStep, mode: 'start' });
+      return;
+    }
+    if (nextStep === 'Delivered') {
+      const lastDuty = driverDutyLogs.find((d) => d.vehicleReg === trip.vehicleReg);
+      setPromptOdoKm(lastDuty ? String(lastDuty.endKm) : '');
+      setPromptFuelRange('');
+      setTripOdoPrompt({ trip, nextStep, mode: 'end' });
+      return;
+    }
+    onAdvanceTripStep(trip.id, nextStep);
+  };
 
   // Odometer form state
   const [startKm, setStartKm] = useState(String(latestDuty?.startKm ?? 142310));
@@ -134,54 +177,105 @@ export const DriverPortalView: React.FC<DriverPortalViewProps> = ({
   const navItems: { path: DriverPortalRoute; icon: string; label: string }[] = [
     { path: '/driver/home', icon: 'home', label: 'Home' },
     { path: '/driver/trips', icon: 'route', label: 'Trips' },
-    { path: '/driver/odometer', icon: 'speed', label: 'Odometer' },
-    { path: '/driver/fuel', icon: 'local_gas_station', label: 'Fuel' },
     { path: '/driver/bills', icon: 'receipt_long', label: 'Bills' },
   ];
 
   return (
-    <div className="min-h-screen flex flex-col bg-light-background dark:bg-dark-background text-light-on-background dark:text-dark-on-background">
-      {/* Mobile-First Sticky Top Header */}
-      <header className="sticky top-0 z-30 h-16 bg-light-surface-container-lowest/90 dark:bg-dark-surface-container-low/90 backdrop-blur-md border-b border-light-outline-variant dark:border-dark-outline-variant px-gutter-lg flex items-center justify-between gap-gutter-sm">
-        <div className="flex items-center gap-gutter-sm min-w-0">
-          <BrandLogo className="h-8 w-auto object-contain shrink-0" />
-          <div className="min-w-0">
-            <p className="font-headline text-title-md leading-tight truncate">
-              {driver.name}
-            </p>
-            <p className="font-mono text-[11px] text-light-on-surface-variant dark:text-dark-on-surface-variant truncate">
-              {driver.assignedVehicle} · {company.name}
-            </p>
+    <div className="min-h-screen flex flex-col lg:flex-row bg-light-background dark:bg-dark-background text-light-on-background dark:text-dark-on-background">
+      {/* Desktop Sticky Sidebar */}
+      <aside className="hidden lg:flex lg:sticky top-0 left-0 h-screen w-64 shrink-0 bg-light-surface-container-lowest/95 dark:bg-dark-surface-container-low/95 backdrop-blur-md border-r border-light-outline-variant dark:border-dark-outline-variant flex-col justify-between">
+        <div className="p-gutter-lg flex flex-col gap-gutter-lg">
+          <div className="flex items-center gap-2.5 px-gutter-xs">
+            <BrandLogo className="h-8 w-auto object-contain shrink-0" />
+            <div className="min-w-0">
+              <p className="font-headline font-bold text-title-md leading-tight truncate">
+                AarFleet
+              </p>
+              <p className="font-label text-[10px] uppercase tracking-wider text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                Driver Portal
+              </p>
+            </div>
           </div>
+
+          <nav aria-label="Driver Desktop Navigation" className="flex flex-col gap-1.5">
+            {navItems.map((item) => {
+              const active = route === item.path;
+              return (
+                <button
+                  key={item.path}
+                  type="button"
+                  onClick={() => onNavigateDriver(item.path)}
+                  className={`w-full flex items-center gap-gutter-md px-gutter-md py-gutter-sm rounded-md font-label text-label-lg text-left transition-colors ${
+                    active
+                      ? 'bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary'
+                      : 'text-light-on-surface-variant dark:text-dark-on-surface-variant hover:bg-light-surface-container dark:hover:bg-dark-surface-container'
+                  }`}
+                >
+                  <span className="material-symbols-outlined text-[20px] shrink-0" aria-hidden="true">
+                    {item.icon}
+                  </span>
+                  <span className="truncate">{item.label}</span>
+                </button>
+              );
+            })}
+          </nav>
         </div>
 
-        <div className="flex items-center gap-gutter-xs shrink-0">
-          <button
-            type="button"
-            onClick={onToggleTheme}
-            aria-label="Toggle theme"
-            className="w-9 h-9 rounded-md border border-light-outline-variant dark:border-dark-outline-variant flex items-center justify-center hover:bg-light-surface-container dark:hover:bg-dark-surface-container-high"
-          >
-            <span className="material-symbols-outlined text-[18px]" aria-hidden="true">
-              {isDark ? 'light_mode' : 'dark_mode'}
-            </span>
-          </button>
-          <button
-            type="button"
-            onClick={onLogout}
-            aria-label="Sign out"
-            className="px-gutter-md py-gutter-xs rounded-md border border-light-outline-variant dark:border-dark-outline-variant font-label text-label-sm hover:bg-light-surface-container dark:hover:bg-dark-surface-container-high whitespace-nowrap"
-          >
-            Sign Out
-          </button>
+        <div className="px-gutter-lg py-gutter-md border-t border-light-outline-variant dark:border-dark-outline-variant flex flex-col gap-gutter-xs">
+          <p className="font-title text-title-sm truncate">{driver.name}</p>
+          <p className="font-mono text-[11px] text-light-on-surface-variant dark:text-dark-on-surface-variant truncate">
+            {driver.username} · {driver.assignedVehicle}
+          </p>
+          <p className="font-mono text-[10px] text-light-on-surface-variant/70 dark:text-dark-on-surface-variant/70 pt-1">
+            AarGa Hub. · v0.0.1
+          </p>
         </div>
-      </header>
+      </aside>
 
-      {/* Main Mobile-First Scoped Container */}
-      <main className="flex-1 w-full max-w-2xl mx-auto p-gutter-lg pb-24 flex flex-col gap-gutter-lg">
+      <div className="flex-1 flex flex-col min-w-0">
+        {/* Responsive Sticky Top Header */}
+        <header className="sticky top-0 z-30 h-16 bg-light-surface-container-lowest/90 dark:bg-dark-surface-container-low/90 backdrop-blur-md border-b border-light-outline-variant dark:border-dark-outline-variant px-gutter-lg lg:px-gutter-xl flex items-center justify-between gap-gutter-sm">
+          <div className="flex items-center gap-gutter-sm min-w-0">
+            <div className="lg:hidden">
+              <BrandLogo className="h-8 w-auto object-contain shrink-0" />
+            </div>
+            <div className="min-w-0">
+              <p className="font-headline text-title-md lg:text-headline-sm leading-tight truncate">
+                {navItems.find((i) => i.path === route)?.label || 'Driver Home'}
+              </p>
+              <p className="font-mono text-[11px] text-light-on-surface-variant dark:text-dark-on-surface-variant truncate">
+                {driver.assignedVehicle} · {company.name}
+              </p>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-gutter-xs shrink-0">
+            <button
+              type="button"
+              onClick={onToggleTheme}
+              aria-label="Toggle theme"
+              className="w-9 h-9 rounded-full border border-light-outline-variant dark:border-dark-outline-variant flex items-center justify-center hover:bg-light-surface-container dark:hover:bg-dark-surface-container-high"
+            >
+              <span className="material-symbols-outlined text-[18px]" aria-hidden="true">
+                {isDark ? 'light_mode' : 'dark_mode'}
+              </span>
+            </button>
+            <button
+              type="button"
+              onClick={onLogout}
+              aria-label="Sign out"
+              className="px-gutter-md py-gutter-xs rounded-full border border-light-outline-variant dark:border-dark-outline-variant font-label text-label-sm hover:bg-light-surface-container dark:hover:bg-dark-surface-container-high whitespace-nowrap"
+            >
+              Sign Out
+            </button>
+          </div>
+        </header>
+
+        {/* Responsive Main Container (Full-width on desktop, comfy on mobile) */}
+        <main className="flex-1 w-full px-gutter-lg lg:px-gutter-xl py-gutter-lg pb-24 lg:pb-gutter-xl flex flex-col gap-gutter-lg">
         {/* ROUTE 1: /driver/home */}
         {route === '/driver/home' && (
-          <>
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-gutter-lg items-start">
             <article className="rounded-lg bg-light-surface-container-lowest/90 dark:bg-dark-surface-container/90 border border-light-outline-variant dark:border-dark-outline-variant p-gutter-xl flex flex-col gap-gutter-md">
               <div className="flex items-center justify-between gap-gutter-sm">
                 <div>
@@ -303,7 +397,7 @@ export const DriverPortalView: React.FC<DriverPortalViewProps> = ({
                 </p>
               </article>
             )}
-          </>
+          </div>
         )}
 
         {/* ROUTE 2: /driver/trips */}
@@ -354,45 +448,66 @@ export const DriverPortalView: React.FC<DriverPortalViewProps> = ({
                       <span>{trip.cargoSummary}</span>
                     </div>
 
-                    {/* Stepper Progression */}
+                    {/* Forward-Only Stepper Progression (Synced with Office Portal) */}
                     <div className="flex flex-wrap gap-gutter-xs">
                       {DRIVER_TRIP_STEPS.map((step, idx) => {
                         const completed = idx <= currentIdx;
+                        const isLocked = idx <= currentIdx;
                         return (
                           <button
                             key={step}
                             type="button"
-                            onClick={() => onAdvanceTripStep(trip.id, step)}
-                            className={`px-gutter-sm py-gutter-xs rounded-sm font-label text-label-sm transition-colors ${
+                            disabled={isLocked}
+                            onClick={() => handleRequestTripStep(trip, step)}
+                            className={`px-gutter-sm py-gutter-xs rounded-sm font-label text-label-sm transition-colors disabled:cursor-not-allowed ${
                               completed
                                 ? 'bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary'
-                                : 'bg-light-surface-container dark:bg-dark-surface-container-high text-light-on-surface-variant dark:text-dark-on-surface-variant'
+                                : 'bg-light-surface-container dark:bg-dark-surface-container-high text-light-on-surface-variant dark:text-dark-on-surface-variant hover:opacity-90'
                             }`}
                           >
-                            {step}
+                            {DRIVER_STEP_LABELS[step]}
                           </button>
                         );
                       })}
                     </div>
 
                     <div className="pt-gutter-sm border-t border-light-outline-variant dark:border-dark-outline-variant flex flex-wrap items-center justify-between gap-gutter-sm">
-                      <a
-                        href={`tel:${trip.dispatchPhone}`}
-                        className="inline-flex items-center gap-gutter-xs px-gutter-md py-gutter-sm rounded-md border border-light-outline-variant dark:border-dark-outline-variant font-label text-label-md hover:bg-light-surface-container dark:hover:bg-dark-surface-container-high"
-                      >
-                        <span className="material-symbols-outlined text-[18px]" aria-hidden="true">
-                          call
-                        </span>
-                        <span>Call Dispatch</span>
-                      </a>
+                      <div className="flex flex-wrap items-center gap-gutter-xs">
+                        <a
+                          href={`tel:${trip.dispatchPhone}`}
+                          className="inline-flex items-center gap-gutter-xs px-gutter-md py-gutter-sm rounded-md border border-light-outline-variant dark:border-dark-outline-variant font-label text-label-md hover:bg-light-surface-container dark:hover:bg-dark-surface-container-high"
+                        >
+                          <span className="material-symbols-outlined text-[18px]" aria-hidden="true">
+                            call
+                          </span>
+                          <span>Call Dispatch</span>
+                        </a>
+                        {trip.driverStep !== 'Delivered' && trip.driverStep !== 'Loading' && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setErLiters('');
+                              setErCost('');
+                              setErStation('');
+                              setEnRouteFuelTrip(trip);
+                            }}
+                            className="inline-flex items-center gap-1.5 px-gutter-md py-gutter-sm rounded-md border border-light-outline-variant dark:border-dark-outline-variant font-label text-label-md hover:bg-light-surface-container dark:hover:bg-dark-surface-container-high"
+                          >
+                            <span className="material-symbols-outlined text-[18px]" aria-hidden="true">
+                              local_gas_station
+                            </span>
+                            <span>+ Fuel Fill</span>
+                          </button>
+                        )}
+                      </div>
 
                       {nextStep ? (
                         <button
                           type="button"
-                          onClick={() => onAdvanceTripStep(trip.id, nextStep)}
+                          onClick={() => handleRequestTripStep(trip, nextStep)}
                           className="flex-1 sm:flex-none px-gutter-lg py-gutter-sm rounded-md bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary font-label text-label-lg"
                         >
-                          Mark {nextStep} →
+                          Mark {DRIVER_STEP_LABELS[nextStep]} →
                         </button>
                       ) : (
                         <span className="font-label text-label-md text-light-success dark:text-dark-success">
@@ -759,11 +874,284 @@ export const DriverPortalView: React.FC<DriverPortalViewProps> = ({
           </div>
         )}
       </main>
+      </div>
 
-      {/* Sticky Mobile-First Driver Bottom Navigation */}
+      {/* Start / End Odometer Modal tied to Load Lifecycle */}
+      {tripOdoPrompt && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm p-gutter-md"
+        >
+          <div className="w-full max-w-md rounded-xl bg-light-surface-container-lowest dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant shadow-2xl p-gutter-xl flex flex-col gap-gutter-md">
+            <div>
+              <p className="font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                {tripOdoPrompt.trip.bookingCode} · {tripOdoPrompt.trip.vehicleReg}
+              </p>
+              <h3 className="font-headline text-headline-sm mt-1">
+                {tripOdoPrompt.mode === 'start'
+                  ? 'Enter Starting Odometer (km)'
+                  : 'Enter Ending Odometer (km)'}
+              </h3>
+              <p className="font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant mt-1">
+                {tripOdoPrompt.mode === 'start'
+                  ? 'Record your meter reading before starting the load (Dispatch).'
+                  : 'Record your final meter reading to complete the load (Delivered).'}
+              </p>
+            </div>
+
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                const kmVal = Math.max(0, Number(promptOdoKm || 0));
+                if (kmVal <= 0) return;
+                setIsUpdatingStep(true);
+                try {
+                  const lastDuty = driverDutyLogs.find(
+                    (d) => d.vehicleReg === tripOdoPrompt.trip.vehicleReg
+                  );
+                  if (tripOdoPrompt.mode === 'start') {
+                    try {
+                      if (promptFuelRange) {
+                        sessionStorage.setItem(
+                          `aarfleet_trip_start_fuel_${tripOdoPrompt.trip.id}`,
+                          String(Number(promptFuelRange || 0))
+                        );
+                      }
+                    } catch {
+                      // Ignore
+                    }
+                    await onSubmitDriverOdometer({
+                      driverId: driver.id,
+                      vehicleReg: tripOdoPrompt.trip.vehicleReg,
+                      startKm: kmVal,
+                      endKm: kmVal,
+                    });
+                  } else {
+                    const startKm = lastDuty?.startKm ?? kmVal;
+                    await onSubmitDriverOdometer({
+                      driverId: driver.id,
+                      vehicleReg: tripOdoPrompt.trip.vehicleReg,
+                      startKm,
+                      endKm: Math.max(startKm, kmVal),
+                    });
+                  }
+                  await onAdvanceTripStep(
+                    tripOdoPrompt.trip.id,
+                    tripOdoPrompt.nextStep
+                  );
+                  setTripOdoPrompt(null);
+                } finally {
+                  setIsUpdatingStep(false);
+                }
+              }}
+              className="flex flex-col gap-gutter-md"
+            >
+              <div>
+                <label className="block font-label text-label-sm mb-1">
+                  {tripOdoPrompt.mode === 'start'
+                    ? 'Starting Meter Reading (km)'
+                    : 'Ending Meter Reading (km)'}
+                </label>
+                <input
+                  type="number"
+                  required
+                  min={1}
+                  placeholder="e.g. 142500"
+                  value={promptOdoKm}
+                  onChange={(e) => setPromptOdoKm(e.target.value)}
+                  className="w-full rounded-md border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-low dark:bg-dark-surface-container-high px-gutter-md py-gutter-sm font-mono text-title-md tabular-nums"
+                />
+                <div className="mt-3">
+                  <label className="block font-label text-label-sm mb-1">
+                    {tripOdoPrompt.mode === 'start'
+                      ? 'Approx. Fuel at Start (Liters)'
+                      : 'Approx. Remaining Fuel (Liters)'}
+                  </label>
+                  <input
+                    type="number"
+                    min={0}
+                    step="0.5"
+                    placeholder={tripOdoPrompt.mode === 'start' ? 'e.g. 50' : 'e.g. 15'}
+                    value={promptFuelRange}
+                    onChange={(e) => setPromptFuelRange(e.target.value)}
+                    className="w-full rounded-md border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-low dark:bg-dark-surface-container-high px-gutter-md py-gutter-sm font-body text-body-md tabular-nums"
+                  />
+                </div>
+                {tripOdoPrompt.mode === 'end' && (() => {
+                  const lastDuty = driverDutyLogs.find(
+                    (d) => d.vehicleReg === tripOdoPrompt.trip.vehicleReg
+                  );
+                  const startKm = lastDuty?.startKm ?? 0;
+                  const dist = Math.max(0, Number(promptOdoKm || 0) - startKm);
+                  let startFuel = 0;
+                  try {
+                    startFuel = Number(
+                      sessionStorage.getItem(
+                        `aarfleet_trip_start_fuel_${tripOdoPrompt.trip.id}`
+                      ) || 0
+                    );
+                  } catch {
+                    startFuel = 0;
+                  }
+                  const enRouteLiters = driverFuelLogs
+                    .filter((f) => f.vehicleReg === tripOdoPrompt.trip.vehicleReg)
+                    .reduce((sum, f) => sum + (f.liters || 0), 0);
+                  const endFuel = Math.max(0, Number(promptFuelRange || 0));
+                  const usedFuel = Math.max(0, startFuel + enRouteLiters - endFuel);
+                  const estMileage = usedFuel > 0 ? dist / usedFuel : 0;
+                  return startKm > 0 ? (
+                    <div className="mt-2 p-2.5 rounded-md bg-light-surface-container-low dark:bg-dark-surface-container-high font-body text-[12px] tabular-nums flex flex-col gap-0.5">
+                      <span>
+                        Start KM: {formatKm(startKm)} · Trip Run: <strong>{formatKm(dist)}</strong>
+                      </span>
+                      {usedFuel > 0 && (
+                        <span>
+                          Est. Fuel Used: <strong>{usedFuel.toFixed(1)} L</strong> · Mileage:{' '}
+                          <strong>{estMileage.toFixed(2)} km/L</strong>
+                        </span>
+                      )}
+                    </div>
+                  ) : null;
+                })()}
+              </div>
+
+              <div className="flex justify-end gap-gutter-sm">
+                <button
+                  type="button"
+                  disabled={isUpdatingStep}
+                  onClick={() => setTripOdoPrompt(null)}
+                  className="px-gutter-lg py-gutter-xs rounded-md border border-light-outline-variant dark:border-dark-outline-variant font-label text-label-md"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={isUpdatingStep}
+                  className="px-gutter-lg py-gutter-xs rounded-md bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary font-label text-label-md disabled:opacity-60"
+                >
+                  {isUpdatingStep
+                    ? 'Saving...'
+                    : tripOdoPrompt.mode === 'start'
+                      ? 'Save & Start Trip'
+                      : 'Save & Complete Trip'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* En-Route Fuel Fill Modal tied to Active Trip */}
+      {enRouteFuelTrip && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm p-gutter-md"
+        >
+          <div className="w-full max-w-md rounded-xl bg-light-surface-container-lowest dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant shadow-2xl p-gutter-xl flex flex-col gap-gutter-md">
+            <div>
+              <p className="font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                {enRouteFuelTrip.bookingCode} · {enRouteFuelTrip.vehicleReg}
+              </p>
+              <h3 className="font-headline text-headline-sm mt-1">
+                Log En-Route Fuel Fill
+              </h3>
+            </div>
+
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                const litersNum = Math.max(1, Number(erLiters || 0));
+                const costNum = Math.max(0, Number(erCost || 0));
+                const lastDuty = driverDutyLogs.find(
+                  (d) => d.vehicleReg === enRouteFuelTrip.vehicleReg
+                );
+                setIsSavingErFuel(true);
+                try {
+                  await onSubmitDriverFuel({
+                    driverId: driver.id,
+                    vehicleReg: enRouteFuelTrip.vehicleReg,
+                    liters: litersNum,
+                    fuelCost: costNum,
+                    odometerKm: lastDuty?.endKm || lastDuty?.startKm || 0,
+                    stationName: erStation.trim() || 'Highway Fuel Station',
+                  });
+                  setEnRouteFuelTrip(null);
+                } finally {
+                  setIsSavingErFuel(false);
+                }
+              }}
+              className="flex flex-col gap-gutter-md"
+            >
+              <div className="grid grid-cols-2 gap-gutter-sm">
+                <div>
+                  <label className="block font-label text-label-sm mb-1">
+                    Diesel (Liters)
+                  </label>
+                  <input
+                    type="number"
+                    required
+                    min={1}
+                    placeholder="e.g. 60"
+                    value={erLiters}
+                    onChange={(e) => setErLiters(e.target.value)}
+                    className="w-full rounded-md border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-low dark:bg-dark-surface-container-high px-3 py-2 font-body text-body-md tabular-nums"
+                  />
+                </div>
+                <div>
+                  <label className="block font-label text-label-sm mb-1">
+                    Amount (₹)
+                  </label>
+                  <input
+                    type="number"
+                    required
+                    min={1}
+                    placeholder="e.g. 5600"
+                    value={erCost}
+                    onChange={(e) => setErCost(e.target.value)}
+                    className="w-full rounded-md border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-low dark:bg-dark-surface-container-high px-3 py-2 font-body text-body-md tabular-nums"
+                  />
+                </div>
+              </div>
+              <div>
+                <label className="block font-label text-label-sm mb-1">
+                  Pump / Station Name
+                </label>
+                <input
+                  type="text"
+                  placeholder="e.g. HPCL Bypass Bunk"
+                  value={erStation}
+                  onChange={(e) => setErStation(e.target.value)}
+                  className="w-full rounded-md border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-low dark:bg-dark-surface-container-high px-3 py-2 font-body text-body-md"
+                />
+              </div>
+              <div className="flex justify-end gap-gutter-sm">
+                <button
+                  type="button"
+                  disabled={isSavingErFuel}
+                  onClick={() => setEnRouteFuelTrip(null)}
+                  className="px-gutter-lg py-gutter-xs rounded-md border border-light-outline-variant dark:border-dark-outline-variant font-label text-label-md"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={isSavingErFuel}
+                  className="px-gutter-lg py-gutter-xs rounded-md bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary font-label text-label-md disabled:opacity-60"
+                >
+                  {isSavingErFuel ? 'Saving...' : 'Save Fuel Fill'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Sticky Mobile-Only Driver Bottom Navigation */}
       <nav
         aria-label="Driver Portal Navigation"
-        className="fixed bottom-0 inset-x-0 z-30 bg-light-surface-container-lowest/95 dark:bg-dark-surface-container-low/95 backdrop-blur-md border-t border-light-outline-variant dark:border-dark-outline-variant px-gutter-sm py-gutter-xs grid grid-cols-5 gap-gutter-xs"
+        className="lg:hidden fixed bottom-0 inset-x-0 z-30 bg-light-surface-container-lowest/95 dark:bg-dark-surface-container-low/95 backdrop-blur-md border-t border-light-outline-variant dark:border-dark-outline-variant px-gutter-sm py-gutter-xs grid grid-cols-3 gap-gutter-xs"
       >
         {navItems.map((item) => {
           const active = route === item.path;

@@ -121,6 +121,15 @@ export interface CompanyWorkspace {
   fc_alert_days: number;
   permit_alert_days: number;
   min_mileage_km_l: number;
+  cgst_enabled?: boolean;
+  cgst_rate?: number;
+  cgst_code?: string;
+  sgst_enabled?: boolean;
+  sgst_rate?: number;
+  sgst_code?: string;
+  igst_enabled?: boolean;
+  igst_rate?: number;
+  igst_code?: string;
 }
 
 export interface AuthUser {
@@ -269,6 +278,7 @@ export interface AttendanceRecord {
   company_id: string;
   driverId: string;
   driverName: string;
+  date?: string;
   checkIn: string;
   checkOut: string;
   shift: string;
