@@ -97,7 +97,45 @@ export const FleetView: React.FC<FleetViewProps> = ({
           </span>
         </header>
 
-        <div className="overflow-x-auto">
+        {/* Mobile compact vehicle cards (no horizontal scroll) */}
+        <div className="flex flex-col gap-2.5 md:hidden">
+          {filtered.length === 0 ? (
+            <p className="py-6 text-center font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
+              No vehicles match the selected filter.
+            </p>
+          ) : (
+            filtered.map((vehicle) => (
+              <button
+                key={vehicle.id}
+                type="button"
+                onClick={() => onSelectVehicle(vehicle.id)}
+                className="w-full text-left p-3.5 rounded-md bg-light-surface-container-low dark:bg-dark-surface-container-high border border-light-outline-variant dark:border-dark-outline-variant active:scale-[0.99] transition-all flex flex-col gap-1.5"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-mono text-mono-sm font-semibold text-light-on-surface dark:text-dark-on-surface">
+                    {vehicle.regNumber}
+                  </span>
+                  <span
+                    className={`inline-flex px-2.5 py-0.5 rounded-full font-label text-[11px] whitespace-nowrap ${vehicleStatusBadge(
+                      vehicle.status
+                    )}`}
+                  >
+                    {vehicle.status}
+                  </span>
+                </div>
+                <p className="font-body text-body-sm text-light-on-surface dark:text-dark-on-surface">
+                  {vehicle.type} · Driver: <span className="text-light-on-surface-variant dark:text-dark-on-surface-variant">{vehicle.assignedDriver}</span>
+                </p>
+                <p className="font-body text-[12px] text-light-on-surface-variant dark:text-dark-on-surface-variant truncate">
+                  {vehicle.complianceNote}
+                </p>
+              </button>
+            ))
+          )}
+        </div>
+
+        {/* Desktop full roster table */}
+        <div className="hidden md:block overflow-x-auto">
           <table className="w-full text-left border-collapse">
             <thead>
               <tr className="border-b border-light-outline-variant dark:border-dark-outline-variant">

@@ -4,6 +4,10 @@ import {
   ORIGIN_HUBS,
   formatINR,
 } from '../../data/initialData';
+import {
+  buildCustomerWhatsAppUrl,
+  printLrBiltyPdf,
+} from '../../utils/printLrBiltyPdf';
 import type {
   BookingTab,
   BookingTrip,
@@ -353,9 +357,42 @@ export const BookingsTripsView: React.FC<BookingsTripsViewProps> = ({
           className="grid grid-cols-1 lg:grid-cols-12 gap-gutter-lg"
         >
           <article className="lg:col-span-8 rounded-lg bg-light-surface-container-lowest/80 dark:bg-dark-surface-container/80 border border-light-outline-variant dark:border-dark-outline-variant p-gutter-xl">
-            <h2 className="font-headline text-headline-sm mb-gutter-lg">
-              Create Dispatch Booking
-            </h2>
+            <div className="flex flex-wrap items-center justify-between gap-2 mb-gutter-lg">
+              <h2 className="font-headline text-headline-sm">
+                Create Dispatch Booking
+              </h2>
+              {(() => {
+                const uniqueCustomers = Array.from(
+                  new Map(
+                    trips
+                      .filter((t) => t.consignee?.trim())
+                      .map((t) => [t.consignee.trim().toLowerCase(), { name: t.consignee.trim(), gstin: t.gstin || '' }])
+                  ).values()
+                );
+                if (uniqueCustomers.length === 0) return null;
+                return (
+                  <select
+                    aria-label="Quick fill repeat customer"
+                    defaultValue=""
+                    onChange={(e) => {
+                      const picked = uniqueCustomers.find((c) => c.name === e.target.value);
+                      if (picked) {
+                        setConsignee(picked.name);
+                        setGstin(picked.gstin);
+                      }
+                    }}
+                    className="rounded-md border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-low dark:bg-dark-surface-container-high px-3 py-1.5 font-label text-label-sm"
+                  >
+                    <option value="">Repeat Customer Quick-Fill…</option>
+                    {uniqueCustomers.map((c) => (
+                      <option key={c.name} value={c.name}>
+                        {c.name}
+                      </option>
+                    ))}
+                  </select>
+                );
+              })()}
+            </div>
             <div className="grid grid-cols-1 md:grid-cols-2 gap-gutter-lg">
               <div>
                 <div className="flex items-center justify-between mb-gutter-xs">
@@ -897,6 +934,33 @@ export const BookingsTripsView: React.FC<BookingsTripsViewProps> = ({
                 >
                   Record Advance Payment
                 </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    company && printLrBiltyPdf(selectedTrip, company)
+                  }
+                  disabled={!company}
+                  className="px-gutter-md py-gutter-xs rounded-md border border-light-outline-variant dark:border-dark-outline-variant font-label text-label-md hover:bg-light-surface-container dark:hover:bg-dark-surface-container-high inline-flex items-center gap-1.5"
+                >
+                  <span className="material-symbols-outlined text-[16px]" aria-hidden="true">
+                    description
+                  </span>
+                  Print LR / Bilty
+                </button>
+                <a
+                  href={buildCustomerWhatsAppUrl(
+                    selectedTrip,
+                    company?.name || 'AarFleet'
+                  )}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="px-gutter-md py-gutter-xs rounded-md bg-light-success-container dark:bg-dark-success-container text-light-on-success-container dark:text-dark-on-success-container font-label text-label-md inline-flex items-center gap-1.5 hover:opacity-90 transition-opacity"
+                >
+                  <span className="material-symbols-outlined text-[16px]" aria-hidden="true">
+                    chat
+                  </span>
+                  WhatsApp Update
+                </a>
               </div>
             </article>
 
@@ -935,6 +999,20 @@ export const BookingsTripsView: React.FC<BookingsTripsViewProps> = ({
                     <span className="tabular-nums">
                       {formatINR(selectedTrip.totalPayable)}
                     </span>
+                  </div>
+                  <div className="mt-gutter-sm pt-gutter-sm border-t border-dashed border-light-outline-variant dark:border-dark-outline-variant flex flex-col gap-1">
+                    <div className="flex justify-between text-[12px] text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                      <span>Est. Trip Expenses (Toll + Batta)</span>
+                      <span className="tabular-nums">
+                        - {formatINR(selectedTrip.fastagToll + selectedTrip.driverBatta)}
+                      </span>
+                    </div>
+                    <div className="flex justify-between font-title text-title-sm text-light-on-success-container dark:text-dark-on-success-container">
+                      <span>Est. Net Margin (Pre-Fuel)</span>
+                      <span className="tabular-nums">
+                        {formatINR(selectedTrip.baseFreight - selectedTrip.driverBatta)}
+                      </span>
+                    </div>
                   </div>
                 </div>
               </div>

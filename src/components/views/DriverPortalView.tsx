@@ -91,7 +91,24 @@ export const DriverPortalView: React.FC<DriverPortalViewProps> = ({
   } | null>(null);
   const [promptOdoKm, setPromptOdoKm] = useState('');
   const [promptFuelRange, setPromptFuelRange] = useState('');
+  const [podReceiverName, setPodReceiverName] = useState('');
+  const [podReceiverPhone, setPodReceiverPhone] = useState('');
+  const [podPhotoPreview, setPodPhotoPreview] = useState<string | undefined>(undefined);
   const [isUpdatingStep, setIsUpdatingStep] = useState(false);
+  const [isOnline, setIsOnline] = useState<boolean>(
+    typeof navigator !== 'undefined' ? navigator.onLine : true
+  );
+
+  React.useEffect(() => {
+    const handleOnline = () => setIsOnline(true);
+    const handleOffline = () => setIsOnline(false);
+    window.addEventListener('online', handleOnline);
+    window.addEventListener('offline', handleOffline);
+    return () => {
+      window.removeEventListener('online', handleOnline);
+      window.removeEventListener('offline', handleOffline);
+    };
+  }, []);
 
   // En-route fuel fill popup tied directly to active load
   const [enRouteFuelTrip, setEnRouteFuelTrip] = useState<BookingTrip | null>(null);
@@ -112,6 +129,9 @@ export const DriverPortalView: React.FC<DriverPortalViewProps> = ({
       const lastDuty = driverDutyLogs.find((d) => d.vehicleReg === trip.vehicleReg);
       setPromptOdoKm(lastDuty ? String(lastDuty.endKm) : '');
       setPromptFuelRange('');
+      setPodReceiverName('');
+      setPodReceiverPhone('');
+      setPodPhotoPreview(undefined);
       setTripOdoPrompt({ trip, nextStep, mode: 'end' });
       return;
     }
@@ -273,6 +293,17 @@ export const DriverPortalView: React.FC<DriverPortalViewProps> = ({
 
         {/* Responsive Main Container (Full-width on desktop, comfy on mobile) */}
         <main className="flex-1 w-full px-gutter-lg lg:px-gutter-xl py-gutter-lg pb-24 lg:pb-gutter-xl flex flex-col gap-gutter-lg">
+          {!isOnline && (
+            <div
+              role="status"
+              className="px-4 py-2.5 rounded-md bg-light-warning-container dark:bg-dark-warning-container text-light-on-warning-container dark:text-dark-on-warning-container font-label text-label-sm flex items-center justify-center gap-2"
+            >
+              <span className="material-symbols-outlined text-[16px]" aria-hidden="true">
+                wifi_off
+              </span>
+              You are offline — reconnect before submitting trip updates.
+            </div>
+          )}
         {/* ROUTE 1: /driver/home */}
         {route === '/driver/home' && (
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-gutter-lg items-start">
@@ -929,11 +960,27 @@ export const DriverPortalView: React.FC<DriverPortalViewProps> = ({
                     });
                   } else {
                     const startKm = lastDuty?.startKm ?? kmVal;
+                    if (podReceiverName || podReceiverPhone || podPhotoPreview) {
+                      try {
+                        sessionStorage.setItem(
+                          `aarfleet_trip_pod_${tripOdoPrompt.trip.id}`,
+                          JSON.stringify({
+                            receiverName: podReceiverName,
+                            receiverPhone: podReceiverPhone,
+                            hasPhoto: Boolean(podPhotoPreview),
+                            capturedAt: new Date().toISOString(),
+                          })
+                        );
+                      } catch {
+                        // Ignore storage limits
+                      }
+                    }
                     await onSubmitDriverOdometer({
                       driverId: driver.id,
                       vehicleReg: tripOdoPrompt.trip.vehicleReg,
                       startKm,
                       endKm: Math.max(startKm, kmVal),
+                      photoDataUrl: podPhotoPreview,
                     });
                   }
                   await onAdvanceTripStep(
@@ -978,6 +1025,61 @@ export const DriverPortalView: React.FC<DriverPortalViewProps> = ({
                     className="w-full rounded-md border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-low dark:bg-dark-surface-container-high px-gutter-md py-gutter-sm font-body text-body-md tabular-nums"
                   />
                 </div>
+                {tripOdoPrompt.mode === 'end' && (
+                  <div className="mt-3 pt-3 border-t border-light-outline-variant dark:border-dark-outline-variant flex flex-col gap-2">
+                    <p className="font-label text-label-sm">
+                      POD — Proof of Delivery (Optional)
+                    </p>
+                    <div className="grid grid-cols-2 gap-2">
+                      <input
+                        type="text"
+                        placeholder="Receiver Name"
+                        value={podReceiverName}
+                        onChange={(e) => setPodReceiverName(e.target.value)}
+                        className="rounded-md border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-low dark:bg-dark-surface-container-high px-3 py-2 font-body text-body-sm"
+                      />
+                      <input
+                        type="tel"
+                        placeholder="Receiver Phone"
+                        value={podReceiverPhone}
+                        onChange={(e) => setPodReceiverPhone(e.target.value)}
+                        className="rounded-md border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-low dark:bg-dark-surface-container-high px-3 py-2 font-body text-body-sm"
+                      />
+                    </div>
+                    <label className="inline-flex items-center justify-center gap-2 px-3 py-2 rounded-md border border-dashed border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-low/60 dark:bg-dark-surface-container-high/60 font-label text-label-sm cursor-pointer hover:bg-light-surface-container">
+                      <span className="material-symbols-outlined text-[18px]" aria-hidden="true">
+                        photo_camera
+                      </span>
+                      <span>
+                        {podPhotoPreview ? 'POD Photo Attached ✓ (Retake)' : 'Snap / Upload Signed LR Photo'}
+                      </span>
+                      <input
+                        type="file"
+                        accept="image/*"
+                        capture="environment"
+                        className="sr-only"
+                        onChange={(e) => {
+                          const file = e.target.files?.[0];
+                          if (!file) return;
+                          const reader = new FileReader();
+                          reader.onload = () => {
+                            if (typeof reader.result === 'string') {
+                              setPodPhotoPreview(reader.result);
+                            }
+                          };
+                          reader.readAsDataURL(file);
+                        }}
+                      />
+                    </label>
+                    {podPhotoPreview && (
+                      <img
+                        src={podPhotoPreview}
+                        alt="POD Preview"
+                        className="w-full max-h-28 object-cover rounded-md border border-light-outline-variant dark:border-dark-outline-variant"
+                      />
+                    )}
+                  </div>
+                )}
                 {tripOdoPrompt.mode === 'end' && (() => {
                   const lastDuty = driverDutyLogs.find(
                     (d) => d.vehicleReg === tripOdoPrompt.trip.vehicleReg

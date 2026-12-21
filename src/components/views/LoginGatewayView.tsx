@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { supabase } from '../../lib/supabase';
 import {
   initiateGoogleOAuth,
   signInWithIdentifier,
@@ -152,13 +153,36 @@ export const LoginGatewayView: React.FC<LoginGatewayViewProps> = ({
               </label>
               <button
                 type="button"
-                onClick={() => {
+                onClick={async () => {
                   setErrorMsg(null);
-                  setInfoNotice((prev) =>
-                    prev
-                      ? null
-                      : 'Contact your company Workspace Admin or Dispatcher to reset your account password.'
-                  );
+                  setInfoNotice(null);
+                  const email = identifier.trim();
+                  if (!email.includes('@')) {
+                    setInfoNotice(
+                      'Drivers: contact your Agency Admin to reset your DRV password. Office Owners: enter your work email above, then click Forgot?.'
+                    );
+                    return;
+                  }
+                  if (!supabase) {
+                    setErrorMsg('Auth service is unavailable.');
+                    return;
+                  }
+                  try {
+                    const { error } = await supabase.auth.resetPasswordForEmail(email, {
+                      redirectTo: `${window.location.origin}/login`,
+                    });
+                    if (error) {
+                      setErrorMsg(error.message);
+                    } else {
+                      setInfoNotice(
+                        `Password reset link sent to ${email}. Check your inbox (and spam folder).`
+                      );
+                    }
+                  } catch (err) {
+                    setErrorMsg(
+                      err instanceof Error ? err.message : 'Failed to send reset link.'
+                    );
+                  }
                 }}
                 className="font-label text-label-md text-light-on-surface dark:text-dark-on-surface underline underline-offset-4 hover:opacity-80"
               >
