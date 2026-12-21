@@ -67,108 +67,147 @@ export const OfficeDashboardView: React.FC<OfficeDashboardViewProps> = ({
   const monthlyBillsCount = invoices.length;
 
   return (
-    <section className="flex flex-col gap-gutter-lg">
-      {/* Top KPI Bento Row */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-gutter-lg items-stretch">
-        <article className="h-full rounded-lg bg-light-surface-container-lowest/80 dark:bg-dark-surface-container/80 backdrop-blur-md border border-light-outline-variant dark:border-dark-outline-variant p-gutter-xl flex flex-col justify-between gap-gutter-md">
-          <header className="flex items-center justify-between gap-gutter-sm">
-            <h2 className="font-title text-title-md text-light-on-surface-variant dark:text-dark-on-surface-variant">
+    <section className="flex flex-col gap-4 sm:gap-gutter-lg">
+      {/* Top KPI Bento Row — compact 2x2 grid on mobile, 4-col on desktop */}
+      <div className="grid grid-cols-2 xl:grid-cols-4 gap-3 sm:gap-gutter-lg items-stretch">
+        <article className="h-full rounded-lg bg-light-surface-container-lowest/80 dark:bg-dark-surface-container/80 backdrop-blur-md border border-light-outline-variant dark:border-dark-outline-variant p-4 sm:p-gutter-xl flex flex-col justify-between gap-2.5 sm:gap-gutter-md">
+          <header className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1.5 sm:gap-gutter-sm">
+            <h2 className="font-title text-[13px] sm:text-title-md text-light-on-surface-variant dark:text-dark-on-surface-variant">
               Active Fleet
             </h2>
-            <span className="inline-flex items-center gap-gutter-xs px-gutter-sm py-gutter-xs rounded-full bg-light-success-container dark:bg-dark-success-container text-light-on-success-container dark:text-dark-on-success-container font-label text-label-sm whitespace-nowrap shrink-0">
+            <span className="self-start sm:self-auto inline-flex items-center gap-gutter-xs px-2 sm:px-gutter-sm py-0.5 sm:py-gutter-xs rounded-full bg-light-success-container dark:bg-dark-success-container text-light-on-success-container dark:text-dark-on-success-container font-label text-[11px] sm:text-label-sm whitespace-nowrap shrink-0">
               {onlinePct}% Online
             </span>
           </header>
           <div>
-            <p className="font-display text-display-lg-mobile lg:text-display-lg tabular-nums text-light-on-surface dark:text-dark-on-surface">
+            <p className="font-display text-[24px] leading-tight sm:text-display-lg-mobile lg:text-display-lg tabular-nums text-light-on-surface dark:text-dark-on-surface">
               {activeFleetUnits} / {totalFleetUnits}
             </p>
-            <p className="font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant mt-gutter-xs">
-              {groundedUnits} vehicles in scheduled service
+            <p className="font-body text-[12px] sm:text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant mt-0.5 sm:mt-gutter-xs truncate">
+              {groundedUnits} in service
             </p>
           </div>
         </article>
 
-        <article className="h-full rounded-lg bg-light-surface-container-lowest/80 dark:bg-dark-surface-container/80 backdrop-blur-md border border-light-outline-variant dark:border-dark-outline-variant p-gutter-xl flex flex-col justify-between gap-gutter-md">
-          <header className="flex items-center justify-between gap-gutter-sm">
-            <h2 className="font-title text-title-md text-light-on-surface-variant dark:text-dark-on-surface-variant">
+        <article className="h-full rounded-lg bg-light-surface-container-lowest/80 dark:bg-dark-surface-container/80 backdrop-blur-md border border-light-outline-variant dark:border-dark-outline-variant p-4 sm:p-gutter-xl flex flex-col justify-between gap-2.5 sm:gap-gutter-md">
+          <header className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1.5 sm:gap-gutter-sm">
+            <h2 className="font-title text-[13px] sm:text-title-md text-light-on-surface-variant dark:text-dark-on-surface-variant">
               Ongoing Trips
             </h2>
-            <span className="inline-flex items-center gap-gutter-xs px-gutter-sm py-gutter-xs rounded-full bg-light-warning-container dark:bg-dark-warning-container text-light-on-warning-container dark:text-dark-on-warning-container font-label text-label-sm whitespace-nowrap shrink-0">
+            <span className="self-start sm:self-auto inline-flex items-center gap-gutter-xs px-2 sm:px-gutter-sm py-0.5 sm:py-gutter-xs rounded-full bg-light-warning-container dark:bg-dark-warning-container text-light-on-warning-container dark:text-dark-on-warning-container font-label text-[11px] sm:text-label-sm whitespace-nowrap shrink-0">
               {Math.max(0, delayedCount)} Delayed
             </span>
           </header>
           <div>
-            <p className="font-display text-display-lg-mobile lg:text-display-lg tabular-nums text-light-on-surface dark:text-dark-on-surface">
+            <p className="font-display text-[24px] leading-tight sm:text-display-lg-mobile lg:text-display-lg tabular-nums text-light-on-surface dark:text-dark-on-surface">
               {ongoingTripsCount}
             </p>
-            <p className="font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant mt-gutter-xs">
-              Across 7 Tamil Nadu corridors
+            <p className="font-body text-[12px] sm:text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant mt-0.5 sm:mt-gutter-xs truncate">
+              {ongoingTripsCount === 0 ? 'No active trips' : 'Live dispatch'}
             </p>
           </div>
         </article>
 
-        <article className="h-full rounded-lg bg-light-surface-container-lowest/80 dark:bg-dark-surface-container/80 backdrop-blur-md border border-light-outline-variant dark:border-dark-outline-variant p-gutter-xl flex flex-col justify-between gap-gutter-md">
-          <header className="flex items-center justify-between gap-gutter-sm">
-            <h2 className="font-title text-title-md text-light-on-surface-variant dark:text-dark-on-surface-variant">
+        <article className="h-full rounded-lg bg-light-surface-container-lowest/80 dark:bg-dark-surface-container/80 backdrop-blur-md border border-light-outline-variant dark:border-dark-outline-variant p-4 sm:p-gutter-xl flex flex-col justify-between gap-2.5 sm:gap-gutter-md">
+          <header className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1.5 sm:gap-gutter-sm">
+            <h2 className="font-title text-[13px] sm:text-title-md text-light-on-surface-variant dark:text-dark-on-surface-variant">
               Open Leads
             </h2>
-            <span className="inline-flex items-center gap-gutter-xs px-gutter-sm py-gutter-xs rounded-full bg-light-success-container dark:bg-dark-success-container text-light-on-success-container dark:text-dark-on-success-container font-label text-label-sm whitespace-nowrap shrink-0">
+            <span className="self-start sm:self-auto inline-flex items-center gap-gutter-xs px-2 sm:px-gutter-sm py-0.5 sm:py-gutter-xs rounded-full bg-light-success-container dark:bg-dark-success-container text-light-on-success-container dark:text-dark-on-success-container font-label text-[11px] sm:text-label-sm whitespace-nowrap shrink-0">
               {quotedLeads} Quoted
             </span>
           </header>
           <div>
-            <p className="font-display text-display-lg-mobile lg:text-display-lg tabular-nums text-light-on-surface dark:text-dark-on-surface">
+            <p className="font-display text-[24px] leading-tight sm:text-display-lg-mobile lg:text-display-lg tabular-nums text-light-on-surface dark:text-dark-on-surface">
               {openLeads}
             </p>
-            <p className="font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant mt-gutter-xs">
-              Est. pipeline {formatINR(pipelineAmount)}
+            <p className="font-body text-[12px] sm:text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant mt-0.5 sm:mt-gutter-xs truncate">
+              {formatINR(pipelineAmount)} pipeline
             </p>
           </div>
         </article>
 
-        <article className="h-full rounded-lg bg-light-inverse-surface dark:bg-dark-surface-container-highest border border-light-inverse-surface dark:border-dark-outline-variant p-gutter-xl flex flex-col justify-between gap-gutter-md text-light-inverse-on-surface dark:text-dark-on-surface">
+        <article className="h-full rounded-lg bg-light-inverse-surface dark:bg-dark-surface-container-highest border border-light-inverse-surface dark:border-dark-outline-variant p-4 sm:p-gutter-xl flex flex-col justify-between gap-2.5 sm:gap-gutter-md text-light-inverse-on-surface dark:text-dark-on-surface">
           <header className="flex items-center justify-between gap-gutter-sm">
-            <h2 className="font-title text-title-md opacity-85">
-              Monthly Freight &amp; GST
+            <h2 className="font-title text-[13px] sm:text-title-md opacity-85">
+              Freight &amp; GST
             </h2>
-            <span className="material-symbols-outlined text-[20px] opacity-85" aria-hidden="true">
+            <span className="material-symbols-outlined text-[18px] sm:text-[20px] opacity-85 shrink-0" aria-hidden="true">
               payments
             </span>
           </header>
           <div>
-            <p className="font-display text-display-lg-mobile lg:text-display-lg tabular-nums">
+            <p className="font-display text-[21px] leading-tight sm:text-display-lg-mobile lg:text-display-lg tabular-nums break-words">
               {formatINR(monthlyFreightTotal)}
             </p>
-            <p className="font-body text-body-sm opacity-80 mt-gutter-xs">
-              Includes {formatINR(monthlyGstTotal)} GST • {monthlyBillsCount} bills
+            <p className="font-body text-[12px] sm:text-body-sm opacity-80 mt-0.5 sm:mt-gutter-xs truncate">
+              {formatINR(monthlyGstTotal)} GST • {monthlyBillsCount} bills
             </p>
           </div>
         </article>
       </div>
 
       {/* Middle Bento Row */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-gutter-lg items-stretch">
-        <article className="lg:col-span-8 rounded-lg bg-light-surface-container-lowest/80 dark:bg-dark-surface-container/80 backdrop-blur-md border border-light-outline-variant dark:border-dark-outline-variant p-gutter-xl flex flex-col gap-gutter-lg">
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 sm:gap-gutter-lg items-stretch">
+        <article className="lg:col-span-8 rounded-lg bg-light-surface-container-lowest/80 dark:bg-dark-surface-container/80 backdrop-blur-md border border-light-outline-variant dark:border-dark-outline-variant p-4 sm:p-gutter-xl flex flex-col gap-3 sm:gap-gutter-lg">
           <header className="flex items-center justify-between gap-gutter-md">
             <div>
-              <h2 className="font-headline text-headline-sm text-light-on-surface dark:text-dark-on-surface">
+              <h2 className="font-headline text-title-lg sm:text-headline-sm text-light-on-surface dark:text-dark-on-surface">
                 Live Trip Feed
               </h2>
-              <p className="font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
-                Real-time corridor telemetry across Tamil Nadu
+              <p className="font-body text-[12px] sm:text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                Real-time corridor telemetry
               </p>
             </div>
             <button
               type="button"
               onClick={() => onNavigateOffice('/office/bookings/queue')}
-              className="font-label text-label-md text-light-on-surface dark:text-dark-on-surface underline underline-offset-4 whitespace-nowrap shrink-0"
+              className="font-label text-label-sm sm:text-label-md text-light-on-surface dark:text-dark-on-surface underline underline-offset-4 whitespace-nowrap shrink-0"
             >
-              View All Trips
+              View All
             </button>
           </header>
 
-          <div className="overflow-x-auto">
+          {/* Mobile compact trip cards (no horizontal scroll) */}
+          <div className="flex flex-col gap-2.5 md:hidden">
+            {trips.length === 0 ? (
+              <p className="font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant py-3 text-center">
+                No active trips yet. Create a booking to begin tracking.
+              </p>
+            ) : (
+              trips.slice(0, 6).map((trip) => (
+                <button
+                  key={trip.id}
+                  type="button"
+                  onClick={() => onNavigateOffice(`/office/bookings/${trip.id}`)}
+                  className="w-full text-left p-3 rounded-md bg-light-surface-container-low dark:bg-dark-surface-container-high border border-light-outline-variant dark:border-dark-outline-variant active:scale-[0.99] transition-all flex flex-col gap-1.5"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-mono text-mono-sm font-semibold text-light-on-surface dark:text-dark-on-surface">
+                      {trip.vehicleReg}
+                    </span>
+                    <span
+                      className={`inline-flex items-center px-2 py-0.5 rounded-full font-label text-[11px] whitespace-nowrap ${statusPillClass(
+                        trip.status
+                      )}`}
+                    >
+                      {trip.status}
+                    </span>
+                  </div>
+                  <p className="font-body text-body-sm text-light-on-surface dark:text-dark-on-surface truncate">
+                    {trip.origin} → {trip.destination}
+                  </p>
+                  <div className="flex items-center justify-between gap-2 text-[12px] text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                    <span className="truncate">{trip.driverName}</span>
+                    <span className="tabular-nums whitespace-nowrap shrink-0">ETA: {trip.eta}</span>
+                  </div>
+                </button>
+              ))
+            )}
+          </div>
+
+          {/* Desktop full table */}
+          <div className="hidden md:block overflow-x-auto">
             <table className="w-full text-left border-collapse">
               <thead>
                 <tr className="border-b border-light-outline-variant dark:border-dark-outline-variant">
@@ -224,8 +263,8 @@ export const OfficeDashboardView: React.FC<OfficeDashboardViewProps> = ({
           </div>
         </article>
 
-        <div className="lg:col-span-4 flex flex-col gap-gutter-lg">
-          <article className="rounded-lg bg-light-surface-container-lowest/80 dark:bg-dark-surface-container/80 backdrop-blur-md border border-light-outline-variant dark:border-dark-outline-variant p-gutter-xl flex flex-col gap-gutter-md">
+        <div className="lg:col-span-4 flex flex-col gap-4 sm:gap-gutter-lg">
+          <article className="rounded-lg bg-light-surface-container-lowest/80 dark:bg-dark-surface-container/80 backdrop-blur-md border border-light-outline-variant dark:border-dark-outline-variant p-4 sm:p-gutter-xl flex flex-col gap-3 sm:gap-gutter-md">
             <header className="flex items-center justify-between gap-gutter-sm">
               <h2 className="font-headline text-headline-sm text-light-on-surface dark:text-dark-on-surface">
                 Expiry Alerts
@@ -277,8 +316,8 @@ export const OfficeDashboardView: React.FC<OfficeDashboardViewProps> = ({
             </div>
           </article>
 
-          <article className="rounded-lg bg-light-surface-container-lowest/80 dark:bg-dark-surface-container/80 backdrop-blur-md border border-light-outline-variant dark:border-dark-outline-variant p-gutter-xl flex flex-col gap-gutter-md">
-            <h2 className="font-headline text-headline-sm text-light-on-surface dark:text-dark-on-surface">
+          <article className="rounded-lg bg-light-surface-container-lowest/80 dark:bg-dark-surface-container/80 backdrop-blur-md border border-light-outline-variant dark:border-dark-outline-variant p-4 sm:p-gutter-xl flex flex-col gap-3 sm:gap-gutter-md">
+            <h2 className="font-headline text-title-lg sm:text-headline-sm text-light-on-surface dark:text-dark-on-surface">
               Quick Actions
             </h2>
             <div className="grid grid-cols-2 gap-gutter-sm">
