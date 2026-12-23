@@ -291,6 +291,72 @@ function buildExpiryAlerts(
   return alerts;
 }
 
+// ==================== PAGINATION & COLUMN PROJECTIONS ====================
+
+export const DEFAULT_PAGE_SIZE = 50;
+export const MIN_PAGE_SIZE = 25;
+export const MAX_PAGE_SIZE = 50;
+
+export interface PaginationOptions {
+  page?: number;
+  pageSize?: number;
+}
+
+export function clampPageSize(pageSize = DEFAULT_PAGE_SIZE): number {
+  return Math.min(MAX_PAGE_SIZE, Math.max(MIN_PAGE_SIZE, Math.floor(pageSize)));
+}
+
+export function getPageRange(options?: PaginationOptions): [number, number] {
+  const page = Math.max(1, Math.floor(options?.page ?? 1));
+  const size = clampPageSize(options?.pageSize);
+  const from = (page - 1) * size;
+  return [from, from + size - 1];
+}
+
+const VEHICLE_COLUMNS =
+  'id, company_id, reg_number, vehicle_type, rc_expiry, fc_expiry, permit_expiry, insurance_expiry, status, created_at';
+const DRIVER_COLUMNS =
+  'id, company_id, user_id, username, full_name, phone, license_number, license_expiry, salary_type, base_salary, assigned_vehicle_id, account_status, created_at';
+const ATTENDANCE_COLUMNS =
+  'id, company_id, driver_id, date, check_in_at, check_out_at, status';
+const LEAD_COLUMNS =
+  'id, company_id, customer_name, phone, source, origin, destination, estimated_value, stage, created_at';
+const BOOKING_COLUMNS =
+  'id, company_id, booking_code, customer_name, customer_gstin, origin, destination, trip_start_date, expected_return_date, estimated_km, pickup_eta, vehicle_id, driver_id, freight_amount, toll_amount, driver_batta, advance_paid, dispatch_status, created_at';
+const DUTY_LOG_COLUMNS =
+  'id, company_id, booking_id, vehicle_id, driver_id, start_odometer, end_odometer, distance_km, verification_status, logged_at';
+const FUEL_LOG_COLUMNS =
+  'id, company_id, booking_id, vehicle_id, driver_id, liters, cost, odometer_at_fill, computed_mileage, low_mileage_flag, station_name, receipt_url, filled_at';
+const INVOICE_COLUMNS =
+  'id, company_id, booking_id, invoice_number, subtotal, cgst, sgst, igst, total_amount, paid_amount, payment_status, issued_at';
+const INTEGRATION_COLUMNS = 'id, company_id, provider, is_enabled, config_json';
+const HUB_COLUMNS = 'id, company_id, name, city, address, created_at';
+
+export interface DashboardKpis {
+  total_vehicles: number;
+  active_vehicles: number;
+  grounded_vehicles: number;
+  active_trips: number;
+  delivered_trips: number;
+  total_leads: number;
+  open_leads: number;
+  pipeline_value: number;
+  total_revenue: number;
+  collected_revenue: number;
+  pending_receivables: number;
+  overdue_invoices: number;
+  expiring_vehicles: number;
+}
+
+export async function fetchDashboardKpis(companyId: string): Promise<DashboardKpis> {
+  const client = requireSupabase();
+  const { data, error } = await client.rpc('get_dashboard_kpis', {
+    p_company_id: companyId,
+  });
+  if (error) throw error;
+  return data as DashboardKpis;
+}
+
 // ==================== AUTH & WORKSPACE ====================
 
 export async function resolveAuthContext(): Promise<AuthContext> {
@@ -685,8 +751,12 @@ export async function decideOnboardingRequestAdmin(
 
 // ==================== WORKSPACE DATA LOADER ====================
 
-export async function loadWorkspaceState(user: AuthUser): Promise<FleetAppState> {
+export async function loadWorkspaceState(
+  user: AuthUser,
+  pagination?: PaginationOptions
+): Promise<FleetAppState> {
   const client = requireSupabase();
+  const [rangeFrom, rangeTo] = getPageRange(pagination);
 
   const { data: companyRow, error: cmpErr } = await client
     .from('companies')
@@ -722,12 +792,12 @@ export async function loadWorkspaceState(user: AuthUser): Promise<FleetAppState>
 
   if (user.role === 'driver') {
     const [drvRes, vehRes, attRes, bkgRes, dutyRes, fuelRes] = await Promise.all([
-      client.from('drivers').select('*').eq('company_id', user.company_id),
-      client.from('vehicles').select('*').eq('company_id', user.company_id),
-      client.from('driver_attendance').select('*').eq('company_id', user.company_id).order('date', { ascending: false }),
-      client.from('bookings').select('*').eq('company_id', user.company_id).order('created_at', { ascending: false }),
-      client.from('duty_logs').select('*').eq('company_id', user.company_id).order('logged_at', { ascending: false }),
-      client.from('fuel_logs').select('*').eq('company_id', user.company_id).order('filled_at', { ascending: false }),
+      client.from('drivers').select(DRIVER_COLUMNS).eq('company_id', user.company_id).range(rangeFrom, rangeTo),
+      client.from('vehicles').select(VEHICLE_COLUMNS).eq('company_id', user.company_id).range(rangeFrom, rangeTo),
+      client.from('driver_attendance').select(ATTENDANCE_COLUMNS).eq('company_id', user.company_id).order('date', { ascending: false }).range(rangeFrom, rangeTo),
+      client.from('bookings').select(BOOKING_COLUMNS).eq('company_id', user.company_id).order('created_at', { ascending: false }).range(rangeFrom, rangeTo),
+      client.from('duty_logs').select(DUTY_LOG_COLUMNS).eq('company_id', user.company_id).order('logged_at', { ascending: false }).range(rangeFrom, rangeTo),
+      client.from('fuel_logs').select(FUEL_LOG_COLUMNS).eq('company_id', user.company_id).order('filled_at', { ascending: false }).range(rangeFrom, rangeTo),
     ]);
 
     const vehicleMap = new Map<string, any>();
@@ -848,19 +918,19 @@ export async function loadWorkspaceState(user: AuthUser): Promise<FleetAppState>
     };
   }
 
-  // Office Roles (admin, dispatcher, accountant)
+  // Office Roles (admin, dispatcher, accountant) — explicit columns + 25-50 row pagination
   const [vehRes, drvRes, attRes, leadRes, bkgRes, dutyRes, fuelRes, invRes, intRes, hubsRes] =
     await Promise.all([
-      client.from('vehicles').select('*').eq('company_id', user.company_id).order('created_at', { ascending: false }),
-      client.from('drivers').select('*').eq('company_id', user.company_id).order('created_at', { ascending: false }),
-      client.from('driver_attendance').select('*').eq('company_id', user.company_id).order('date', { ascending: false }),
-      client.from('leads').select('*').eq('company_id', user.company_id).order('created_at', { ascending: false }),
-      client.from('bookings').select('*').eq('company_id', user.company_id).order('created_at', { ascending: false }),
-      client.from('duty_logs').select('*').eq('company_id', user.company_id).order('logged_at', { ascending: false }),
-      client.from('fuel_logs').select('*').eq('company_id', user.company_id).order('filled_at', { ascending: false }),
-      client.from('invoices').select('*').eq('company_id', user.company_id).order('issued_at', { ascending: false }),
-      client.from('integrations').select('*').eq('company_id', user.company_id),
-      client.from('hubs').select('*').eq('company_id', user.company_id).order('created_at', { ascending: false }),
+      client.from('vehicles').select(VEHICLE_COLUMNS).eq('company_id', user.company_id).order('created_at', { ascending: false }).range(rangeFrom, rangeTo),
+      client.from('drivers').select(DRIVER_COLUMNS).eq('company_id', user.company_id).order('created_at', { ascending: false }).range(rangeFrom, rangeTo),
+      client.from('driver_attendance').select(ATTENDANCE_COLUMNS).eq('company_id', user.company_id).order('date', { ascending: false }).range(rangeFrom, rangeTo),
+      client.from('leads').select(LEAD_COLUMNS).eq('company_id', user.company_id).order('created_at', { ascending: false }).range(rangeFrom, rangeTo),
+      client.from('bookings').select(BOOKING_COLUMNS).eq('company_id', user.company_id).order('created_at', { ascending: false }).range(rangeFrom, rangeTo),
+      client.from('duty_logs').select(DUTY_LOG_COLUMNS).eq('company_id', user.company_id).order('logged_at', { ascending: false }).range(rangeFrom, rangeTo),
+      client.from('fuel_logs').select(FUEL_LOG_COLUMNS).eq('company_id', user.company_id).order('filled_at', { ascending: false }).range(rangeFrom, rangeTo),
+      client.from('invoices').select(INVOICE_COLUMNS).eq('company_id', user.company_id).order('issued_at', { ascending: false }).range(rangeFrom, rangeTo),
+      client.from('integrations').select(INTEGRATION_COLUMNS).eq('company_id', user.company_id).range(rangeFrom, rangeTo),
+      client.from('hubs').select(HUB_COLUMNS).eq('company_id', user.company_id).order('created_at', { ascending: false }).range(rangeFrom, rangeTo),
     ]);
 
   const rawVehicles = vehRes.data || [];

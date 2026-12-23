@@ -1,5 +1,33 @@
 import React from 'react';
+import {
+  BarChart3,
+  CalendarCheck,
+  ChevronLeft,
+  ChevronRight,
+  FileText,
+  Fuel,
+  Gauge,
+  Home,
+  MapPin,
+  Plug,
+  PlusCircle,
+  Receipt,
+  Route,
+  Settings,
+  Target,
+  Truck,
+  UserPlus,
+  Users,
+  X,
+} from 'lucide-react';
 import { BrandLogo } from './BrandLogo';
+import {
+  OFFICE_NAV_GROUPS,
+  getVisibleNavGroups,
+  type NavStateContext,
+  type OfficeNavItem,
+} from './officeNavConfig';
+import { Badge, Button, cn } from './ui';
 import type {
   AuthUser,
   BookingTab,
@@ -21,18 +49,43 @@ interface SidebarProps {
   currentUser: AuthUser;
   isDesktopCollapsed: boolean;
   isMobileOpen: boolean;
-  expandedBranches: Record<string, boolean>;
+  expandedBranches?: Record<string, boolean>;
   onToggleDesktopCollapse: () => void;
   onCloseMobile: () => void;
   onNavigateOffice: (path: string) => void;
-  onToggleBranch: (branchId: OfficeViewId, defaultPath: string) => void;
+  onToggleBranch?: (branchId: OfficeViewId, defaultPath: string) => void;
 }
 
-function getInitials(name: string): string {
-  const parts = name.trim().split(/\s+/);
-  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
-  return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase();
-}
+const ITEM_ICONS: Record<OfficeNavItem['icon'], React.ReactNode> = {
+  home: <Home className="h-[18px] w-[18px] shrink-0" aria-hidden="true" />,
+  route: <Route className="h-[18px] w-[18px] shrink-0" aria-hidden="true" />,
+  'plus-circle': (
+    <PlusCircle className="h-[18px] w-[18px] shrink-0" aria-hidden="true" />
+  ),
+  'file-text': (
+    <FileText className="h-[18px] w-[18px] shrink-0" aria-hidden="true" />
+  ),
+  target: <Target className="h-[18px] w-[18px] shrink-0" aria-hidden="true" />,
+  'map-pin': <MapPin className="h-[18px] w-[18px] shrink-0" aria-hidden="true" />,
+  truck: <Truck className="h-[18px] w-[18px] shrink-0" aria-hidden="true" />,
+  users: <Users className="h-[18px] w-[18px] shrink-0" aria-hidden="true" />,
+  'user-plus': (
+    <UserPlus className="h-[18px] w-[18px] shrink-0" aria-hidden="true" />
+  ),
+  'calendar-check': (
+    <CalendarCheck className="h-[18px] w-[18px] shrink-0" aria-hidden="true" />
+  ),
+  gauge: <Gauge className="h-[18px] w-[18px] shrink-0" aria-hidden="true" />,
+  fuel: <Fuel className="h-[18px] w-[18px] shrink-0" aria-hidden="true" />,
+  receipt: <Receipt className="h-[18px] w-[18px] shrink-0" aria-hidden="true" />,
+  'bar-chart': (
+    <BarChart3 className="h-[18px] w-[18px] shrink-0" aria-hidden="true" />
+  ),
+  plug: <Plug className="h-[18px] w-[18px] shrink-0" aria-hidden="true" />,
+  settings: (
+    <Settings className="h-[18px] w-[18px] shrink-0" aria-hidden="true" />
+  ),
+};
 
 export const Sidebar: React.FC<SidebarProps> = ({
   currentView,
@@ -45,405 +98,180 @@ export const Sidebar: React.FC<SidebarProps> = ({
   currentUser,
   isDesktopCollapsed,
   isMobileOpen,
-  expandedBranches,
   onToggleDesktopCollapse,
   onCloseMobile,
   onNavigateOffice,
-  onToggleBranch,
 }) => {
-  const navBtnClass = (active: boolean) =>
-    `w-full flex items-center ${
-      isDesktopCollapsed ? 'lg:justify-center lg:px-0' : ''
-    } gap-gutter-md px-gutter-md py-gutter-sm rounded-md font-label text-label-lg text-left transition-colors duration-state-change whitespace-nowrap ${
-      active
-        ? 'bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary'
-        : 'text-light-on-surface-variant dark:text-dark-on-surface-variant hover:bg-light-surface-container dark:hover:bg-dark-surface-container'
-    }`;
+  const ctx: NavStateContext = {
+    currentView,
+    bookingTab,
+    driverTab,
+    logsTab,
+    integrationsTab,
+    selectedBookingId,
+  };
 
-  const branchBtnClass = (active: boolean) =>
-    `w-full flex items-center ${
-      isDesktopCollapsed ? 'lg:justify-center lg:px-0' : ''
-    } gap-gutter-md px-gutter-md py-gutter-sm rounded-md font-label text-label-lg text-left transition-colors duration-state-change whitespace-nowrap ${
-      active
-        ? 'bg-light-surface-container dark:bg-dark-surface-container text-light-on-surface dark:text-dark-on-surface'
-        : 'text-light-on-surface-variant dark:text-dark-on-surface-variant hover:bg-light-surface-container dark:hover:bg-dark-surface-container'
-    }`;
-
-  const subBtnClass = (active: boolean) =>
-    `w-full text-left px-3 py-2 rounded-md font-label text-label-md transition-colors duration-state-change truncate ${
-      active
-        ? 'bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary'
-        : 'text-light-on-surface-variant dark:text-dark-on-surface-variant hover:bg-light-surface-container dark:hover:bg-dark-surface-container'
-    }`;
+  const visibleIds = getVisibleNavGroups(currentUser.role);
+  const visibleGroups = OFFICE_NAV_GROUPS.filter((g) =>
+    visibleIds.includes(g.id)
+  );
 
   const labelHidden = isDesktopCollapsed ? 'lg:hidden' : '';
 
-  const sectionLabelClass = `px-3 pt-3 pb-1 text-[10px] font-label uppercase tracking-wider text-light-on-surface-variant/70 dark:text-dark-on-surface-variant/70 ${labelHidden}`;
-
-  const isDriverExpanded = Boolean(expandedBranches['drivers-attendance']);
-  const isLogsExpanded = Boolean(expandedBranches['logs-billing']);
-  const isIntegrationsExpanded = Boolean(expandedBranches['integrations-settings']);
-
-  const subMenuWrapClass = `pl-4 ml-5 border-l-2 border-light-outline-variant/70 dark:border-dark-outline-variant/70 flex flex-col gap-1.5 mt-2 mb-2 ${labelHidden}`;
+  const navBtnClass = (active: boolean) =>
+    cn(
+      'w-full flex items-center gap-3 px-3 min-h-[44px] sm:min-h-[40px] rounded-ds text-sm font-medium font-sans text-left transition-colors duration-150 whitespace-nowrap cursor-pointer',
+      isDesktopCollapsed && 'lg:justify-center lg:px-0',
+      active
+        ? 'bg-primary-600 text-white shadow-soft dark:bg-primary-500 dark:text-neutral-950'
+        : 'text-neutral-700 dark:text-neutral-300 hover:bg-neutral-100 dark:hover:bg-neutral-800/70'
+    );
 
   return (
     <>
       {isMobileOpen && (
         <div
           onClick={onCloseMobile}
-          className="fixed inset-0 z-40 bg-light-primary/40 dark:bg-dark-background/70 backdrop-blur-sm lg:hidden"
+          className="fixed inset-0 z-40 bg-neutral-950/50 backdrop-blur-[2px] lg:hidden"
           aria-hidden="true"
         />
       )}
 
       <aside
         id="app-sidebar"
-        className={`fixed lg:sticky top-0 left-0 z-50 ${
-          isDesktopCollapsed ? 'lg:w-20' : 'lg:w-[272px]'
-        } w-[272px] min-h-screen lg:h-screen shrink-0 bg-light-surface-container-lowest/95 dark:bg-dark-surface-container-low/95 backdrop-blur-md border-r border-light-outline-variant dark:border-dark-outline-variant flex flex-col justify-between transition-all duration-surface-enter ${
+        aria-label="Office Sidebar"
+        className={cn(
+          'fixed lg:sticky top-0 left-0 z-50 shrink-0 min-h-screen lg:h-screen w-[272px] font-sans',
+          isDesktopCollapsed ? 'lg:w-20' : 'lg:w-[272px]',
+          'bg-white dark:bg-neutral-900 border-r border-neutral-200 dark:border-neutral-800',
+          'flex flex-col justify-between transition-all duration-200',
           isMobileOpen ? 'translate-x-0' : '-translate-x-full lg:translate-x-0'
-        }`}
+        )}
       >
-        <div className="p-gutter-lg flex flex-col gap-gutter-lg overflow-y-auto no-scrollbar">
+        <div className="p-4 flex flex-col gap-5 overflow-y-auto no-scrollbar">
+          {/* Brand + collapse controls */}
           <div
-            className={`flex items-center ${
-              isDesktopCollapsed ? 'lg:flex-col lg:gap-2' : 'justify-between gap-gutter-sm'
-            } px-gutter-xs py-gutter-xs`}
+            className={cn(
+              'flex items-center px-1',
+              isDesktopCollapsed
+                ? 'lg:flex-col lg:gap-2'
+                : 'justify-between gap-2'
+            )}
           >
-            <button
-              type="button"
+            <Button
+              variant="secondary"
+              size="sm"
               onClick={() => onNavigateOffice('/office/dashboard')}
-              className="flex items-center gap-2.5 min-w-0 text-left"
+              className="border-transparent bg-transparent hover:bg-neutral-100 dark:bg-transparent dark:hover:bg-neutral-800 px-1.5 min-h-[40px] justify-start"
             >
               <BrandLogo
                 className={
                   isDesktopCollapsed
                     ? 'h-8 w-8 object-contain shrink-0'
-                    : 'h-8 w-auto object-contain shrink-0'
+                    : 'h-7 w-auto object-contain shrink-0'
                 }
               />
               <span
-                className={`font-headline font-bold text-title-lg tracking-tight text-light-on-surface dark:text-dark-on-surface truncate ${labelHidden}`}
+                className={cn(
+                  'font-bold text-base tracking-tight text-neutral-900 dark:text-neutral-50 truncate',
+                  labelHidden
+                )}
               >
                 AarFleet
               </span>
-            </button>
+            </Button>
 
-            <button
-              type="button"
+            <Button
+              variant="secondary"
+              size="sm"
               onClick={onToggleDesktopCollapse}
               aria-label={isDesktopCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
               title={isDesktopCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
-              className="hidden lg:inline-flex items-center justify-center w-7 h-7 rounded-md border border-light-outline-variant dark:border-dark-outline-variant text-light-on-surface-variant dark:text-dark-on-surface-variant hover:bg-light-surface-container dark:hover:bg-dark-surface-container transition-colors shrink-0"
+              className="hidden lg:inline-flex min-h-[32px] h-8 w-8 px-0 shrink-0"
             >
-              <span className="material-symbols-outlined text-[16px]" aria-hidden="true">
-                {isDesktopCollapsed ? 'chevron_right' : 'chevron_left'}
-              </span>
-            </button>
+              {isDesktopCollapsed ? (
+                <ChevronRight className="h-4 w-4" aria-hidden="true" />
+              ) : (
+                <ChevronLeft className="h-4 w-4" aria-hidden="true" />
+              )}
+            </Button>
 
-            <button
-              type="button"
+            <Button
+              variant="secondary"
+              size="sm"
               onClick={onCloseMobile}
               aria-label="Close navigation"
-              className="lg:hidden inline-flex items-center justify-center w-8 h-8 rounded-md border border-light-outline-variant dark:border-dark-outline-variant text-light-on-surface-variant dark:text-dark-on-surface-variant hover:bg-light-surface-container dark:hover:bg-dark-surface-container transition-colors shrink-0"
+              className="lg:hidden min-h-[40px] h-10 w-10 px-0 shrink-0"
             >
-              <span className="material-symbols-outlined text-[18px]" aria-hidden="true">
-                close
-              </span>
-            </button>
+              <X className="h-4 w-4" aria-hidden="true" />
+            </Button>
           </div>
 
-          <nav aria-label="Primary Navigation" className="flex flex-col gap-1">
-            {/* Operations */}
-            <p className={sectionLabelClass}>Operations</p>
-
-            {/* 1. Office Dashboard */}
-            <button
-              type="button"
-              onClick={() => onNavigateOffice('/office/dashboard')}
-              title="Office Dashboard"
-              className={navBtnClass(currentView === 'office-dashboard')}
-            >
-              <span className="material-symbols-outlined text-[18px] shrink-0" aria-hidden="true">
-                dashboard
-              </span>
-              <span className={`truncate ${labelHidden}`}>Office Dashboard</span>
-            </button>
-
-            {/* 2. Active Loads & Trips (First check running loads!) */}
-            <button
-              type="button"
-              onClick={() => onNavigateOffice('/office/bookings/queue')}
-              title="Active Loads & Trips"
-              className={navBtnClass(
-                currentView === 'bookings-trips' && bookingTab === 'next'
-              )}
-            >
-              <span className="material-symbols-outlined text-[18px] shrink-0" aria-hidden="true">
-                route
-              </span>
-              <span className={`truncate ${labelHidden}`}>Active Loads &amp; Trips</span>
-            </button>
-
-            {/* 3. New Load Booking */}
-            <button
-              type="button"
-              onClick={() => onNavigateOffice('/office/bookings/new')}
-              title="New Load Booking"
-              className={navBtnClass(
-                currentView === 'bookings-trips' && bookingTab === 'create'
-              )}
-            >
-              <span className="material-symbols-outlined text-[18px] shrink-0" aria-hidden="true">
-                add_circle
-              </span>
-              <span className={`truncate ${labelHidden}`}>New Load Booking</span>
-            </button>
-
-            {/* 4. Trip & Bill Details */}
-            <button
-              type="button"
-              onClick={() =>
-                onNavigateOffice(`/office/bookings/${selectedBookingId || 'trip-1'}`)
-              }
-              title="Trip & Bill Details"
-              className={navBtnClass(
-                currentView === 'bookings-trips' && bookingTab === 'details'
-              )}
-            >
-              <span className="material-symbols-outlined text-[18px] shrink-0" aria-hidden="true">
-                description
-              </span>
-              <span className={`truncate ${labelHidden}`}>Trip &amp; Bill Details</span>
-            </button>
-
-            {/* People & Fleet */}
-            <p className={sectionLabelClass}>People &amp; Fleet</p>
-
-            {/* 5. Drivers & Attendance (Expandable) */}
-            <div>
-              <button
-                type="button"
-                onClick={() => onToggleBranch('drivers-attendance', '/office/drivers')}
-                title="Drivers & Attendance"
-                className={branchBtnClass(currentView === 'drivers-attendance')}
-              >
-                <span className="material-symbols-outlined text-[18px] shrink-0" aria-hidden="true">
-                  badge
-                </span>
-                <span className={`truncate ${labelHidden}`}>Drivers &amp; Attendance</span>
-                <span
-                  className={`material-symbols-outlined text-[16px] ml-auto shrink-0 ${labelHidden}`}
-                  aria-hidden="true"
+          {/* 5-Group Role-Based Navigation */}
+          <nav aria-label="Office Navigation" className="flex flex-col gap-5">
+            {visibleGroups.map((group) => (
+              <div key={group.id} className="flex flex-col gap-1">
+                <p
+                  className={cn(
+                    'px-3 pb-1 text-[11px] font-semibold uppercase tracking-wider text-neutral-500 dark:text-neutral-400',
+                    labelHidden
+                  )}
                 >
-                  {isDriverExpanded ? 'expand_more' : 'chevron_right'}
-                </span>
-              </button>
-              {isDriverExpanded && (
-                <div className={subMenuWrapClass}>
-                  <button
-                    type="button"
-                    onClick={() => onNavigateOffice('/office/drivers')}
-                    className={subBtnClass(
-                      currentView === 'drivers-attendance' && driverTab === 'directory'
-                    )}
-                  >
-                    Driver Management
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => onNavigateOffice('/office/drivers/new')}
-                    className={subBtnClass(
-                      currentView === 'drivers-attendance' && driverTab === 'add'
-                    )}
-                  >
-                    Add New Driver
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => onNavigateOffice('/office/drivers/attendance')}
-                    className={subBtnClass(
-                      currentView === 'drivers-attendance' && driverTab === 'attendance'
-                    )}
-                  >
-                    Driver Attendance
-                  </button>
-                </div>
-              )}
-            </div>
+                  {group.label}
+                </p>
 
-            {/* 6. Fleet & Vehicles */}
-            <button
-              type="button"
-              onClick={() => onNavigateOffice('/office/fleet')}
-              title="Fleet & Vehicles"
-              className={navBtnClass(currentView === 'fleet-management')}
-            >
-              <span className="material-symbols-outlined text-[18px] shrink-0" aria-hidden="true">
-                local_shipping
-              </span>
-              <span className={`truncate ${labelHidden}`}>Fleet &amp; Vehicles</span>
-            </button>
-
-            {/* 7. Hubs & Areas */}
-            <button
-              type="button"
-              onClick={() => onNavigateOffice('/office/hubs')}
-              title="Hubs & Areas"
-              className={navBtnClass(currentView === 'hubs')}
-            >
-              <span className="material-symbols-outlined text-[18px] shrink-0" aria-hidden="true">
-                location_on
-              </span>
-              <span className={`truncate ${labelHidden}`}>Hubs &amp; Areas</span>
-            </button>
-
-            {/* Business & Finance */}
-            <p className={sectionLabelClass}>Business &amp; Finance</p>
-
-            {/* 8. Leads */}
-            <button
-              type="button"
-              onClick={() => onNavigateOffice('/office/leads')}
-              title="Leads"
-              className={navBtnClass(currentView === 'leads')}
-            >
-              <span className="material-symbols-outlined text-[18px] shrink-0" aria-hidden="true">
-                leaderboard
-              </span>
-              <span className={`truncate ${labelHidden}`}>Leads</span>
-            </button>
-
-            {/* 9. Logs & Billing (Expandable) */}
-            <div>
-              <button
-                type="button"
-                onClick={() => onToggleBranch('logs-billing', '/office/logs/duty')}
-                title="Logs & Billing"
-                className={branchBtnClass(currentView === 'logs-billing')}
-              >
-                <span className="material-symbols-outlined text-[18px] shrink-0" aria-hidden="true">
-                  receipt_long
-                </span>
-                <span className={`truncate ${labelHidden}`}>Logs &amp; Billing</span>
-                <span
-                  className={`material-symbols-outlined text-[16px] ml-auto shrink-0 ${labelHidden}`}
-                  aria-hidden="true"
-                >
-                  {isLogsExpanded ? 'expand_more' : 'chevron_right'}
-                </span>
-              </button>
-              {isLogsExpanded && (
-                <div className={subMenuWrapClass}>
-                  <button
-                    type="button"
-                    onClick={() => onNavigateOffice('/office/logs/duty')}
-                    className={subBtnClass(
-                      currentView === 'logs-billing' && logsTab === 'duty'
-                    )}
-                  >
-                    Duty &amp; Odometer
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => onNavigateOffice('/office/logs/fuel')}
-                    className={subBtnClass(
-                      currentView === 'logs-billing' && logsTab === 'fuel'
-                    )}
-                  >
-                    Fuel &amp; Mileage
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => onNavigateOffice('/office/billing')}
-                    className={subBtnClass(
-                      currentView === 'logs-billing' && logsTab === 'billing'
-                    )}
-                  >
-                    Billing &amp; Invoices
-                  </button>
-                </div>
-              )}
-            </div>
-
-            {/* 7. Reports & Analytics */}
-            <button
-              type="button"
-              onClick={() => onNavigateOffice('/office/reports')}
-              title="Reports & Analytics"
-              className={navBtnClass(currentView === 'reports-analytics')}
-            >
-              <span className="material-symbols-outlined text-[18px] shrink-0" aria-hidden="true">
-                analytics
-              </span>
-              <span className={`truncate ${labelHidden}`}>Reports &amp; Analytics</span>
-            </button>
-
-            {/* 8. Integrations & Settings */}
-            <div>
-              <button
-                type="button"
-                onClick={() =>
-                  onToggleBranch('integrations-settings', '/office/integrations')
-                }
-                title="Integrations & Settings"
-                className={branchBtnClass(currentView === 'integrations-settings')}
-              >
-                <span className="material-symbols-outlined text-[18px] shrink-0" aria-hidden="true">
-                  hub
-                </span>
-                <span className={`truncate ${labelHidden}`}>
-                  Integrations &amp; Settings
-                </span>
-                <span
-                  className={`material-symbols-outlined text-[16px] ml-auto shrink-0 ${labelHidden}`}
-                  aria-hidden="true"
-                >
-                  {isIntegrationsExpanded ? 'expand_more' : 'chevron_right'}
-                </span>
-              </button>
-              {isIntegrationsExpanded && (
-                <div className={subMenuWrapClass}>
-                  <button
-                    type="button"
-                    onClick={() => onNavigateOffice('/office/integrations')}
-                    className={subBtnClass(
-                      currentView === 'integrations-settings' &&
-                        integrationsTab === 'integrations'
-                    )}
-                  >
-                    Integrations
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => onNavigateOffice('/office/settings')}
-                    className={subBtnClass(
-                      currentView === 'integrations-settings' &&
-                        integrationsTab === 'settings'
-                    )}
-                  >
-                    Profile &amp; Settings
-                  </button>
-                </div>
-              )}
-            </div>
+                {group.items.map((item) => {
+                  const active = item.isActive(ctx);
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => onNavigateOffice(item.path(ctx))}
+                      title={item.label}
+                      aria-current={active ? 'page' : undefined}
+                      className={navBtnClass(active)}
+                    >
+                      {ITEM_ICONS[item.icon]}
+                      <span className={cn('truncate', labelHidden)}>
+                        {item.label}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            ))}
           </nav>
         </div>
 
-        <div className="px-gutter-lg py-gutter-md border-t border-light-outline-variant dark:border-dark-outline-variant">
+        {/* Footer workspace / role summary */}
+        <div className="px-4 py-3 border-t border-neutral-200 dark:border-neutral-800">
           <div
-            className={`flex flex-col ${
+            className={cn(
+              'flex flex-col gap-1',
               isDesktopCollapsed ? 'lg:items-center lg:text-center' : 'items-start'
-            }`}
+            )}
           >
             <p
-              className={`font-headline font-semibold text-title-sm text-light-on-surface dark:text-dark-on-surface leading-tight ${labelHidden}`}
+              className={cn(
+                'text-xs font-semibold text-neutral-900 dark:text-neutral-100 truncate max-w-full',
+                labelHidden
+              )}
             >
-              AarGa Hub.
+              {company.name}
             </p>
-            <p className="font-mono text-[11px] text-light-on-surface-variant dark:text-dark-on-surface-variant mt-0.5">
-              v0.0.1
-            </p>
+            <div className={cn('flex items-center gap-2', labelHidden)}>
+              <Badge variant="primary" size="sm">
+                {currentUser.role.replace('_', ' ')}
+              </Badge>
+              <span className="text-[11px] text-neutral-500 dark:text-neutral-400 font-mono">
+                v0.0.1
+              </span>
+            </div>
+            {isDesktopCollapsed && (
+              <span className="hidden lg:inline text-[10px] font-mono text-neutral-500 dark:text-neutral-400">
+                v0.1
+              </span>
+            )}
           </div>
         </div>
       </aside>

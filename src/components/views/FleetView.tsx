@@ -1,206 +1,223 @@
-import React, { useState } from 'react';
-import type { Vehicle, VehicleStatus } from '../../types/fleet';
+import React, { useMemo, useState } from 'react';
+import { Plus } from 'lucide-react';
+import type { BookingTrip, FuelLog, Vehicle } from '../../types/fleet';
 
 interface FleetViewProps {
   vehicles: Vehicle[];
+  trips?: BookingTrip[];
+  fuelLogs?: FuelLog[];
   onOpenAddVehicle: () => void;
   onSelectVehicle: (vehicleId: string) => void;
 }
 
-function vehicleStatusBadge(status: VehicleStatus): string {
-  switch (status) {
-    case 'Active':
-      return 'bg-light-success-container dark:bg-dark-success-container text-light-on-success-container dark:text-dark-on-success-container';
-    case 'Expiring':
-      return 'bg-light-warning-container dark:bg-dark-warning-container text-light-on-warning-container dark:text-dark-on-warning-container';
-    case 'Grounded':
-      return 'bg-light-error-container dark:bg-dark-error-container text-light-on-error-container dark:text-dark-on-error-container';
+type FleetFilter =
+  | 'All'
+  | 'On trip'
+  | 'Available'
+  | 'In workshop'
+  | 'Expiring soon';
+
+function daysUntil(dateStr: string): number {
+  if (!dateStr || dateStr === '—') return 999;
+  const target = new Date(dateStr);
+  if (Number.isNaN(target.getTime())) return 999;
+  const now = new Date();
+  now.setHours(0, 0, 0, 0);
+  target.setHours(0, 0, 0, 0);
+  return Math.round((target.getTime() - now.getTime()) / 86400000);
+}
+
+function formatExpiryChip(dateStr: string): {
+  label: string;
+  tone: 'ok' | 'soon' | 'now';
+} {
+  const d = daysUntil(dateStr);
+  if (d === 999) return { label: '—', tone: 'ok' };
+  const tone = d <= 15 ? 'now' : d <= 30 ? 'soon' : 'ok';
+  if (d < 0) return { label: 'Expired', tone: 'now' };
+  if (d > 99) {
+    const dt = new Date(dateStr);
+    const short = dt.toLocaleDateString('en-GB', {
+      day: '2-digit',
+      month: 'short',
+    });
+    return { label: `${short} ${dt.getFullYear()}`, tone };
   }
+  return { label: `${d} d`, tone };
 }
 
 export const FleetView: React.FC<FleetViewProps> = ({
   vehicles,
+  trips = [],
+  fuelLogs = [],
   onOpenAddVehicle,
   onSelectVehicle,
 }) => {
-  const [filterStatus, setFilterStatus] = useState<'All' | VehicleStatus>('All');
-  const [searchQuery, setSearchQuery] = useState('');
+  const [filter, setFilter] = useState<FleetFilter>('All');
 
-  const filtered = vehicles.filter((v) => {
-    const matchesStatus = filterStatus === 'All' || v.status === filterStatus;
-    const q = searchQuery.toLowerCase().trim();
-    const matchesSearch =
-      !q ||
-      v.regNumber.toLowerCase().includes(q) ||
-      v.type.toLowerCase().includes(q) ||
-      v.assignedDriver.toLowerCase().includes(q);
-    return matchesStatus && matchesSearch;
-  });
+  const activeRegs = useMemo(() => {
+    const set = new Set<string>();
+    trips.forEach((t) => {
+      if (t.status !== 'Delivered') set.add(t.vehicleReg);
+    });
+    return set;
+  }, [trips]);
 
-  const totalRegistered = 43 + vehicles.length; // 48 baseline
+  const mileageByReg = useMemo(() => {
+    const map = new Map<string, number>();
+    fuelLogs.forEach((f) => {
+      if (f.efficiencyKmPerL > 0 && !map.has(f.vehicleReg)) {
+        map.set(f.vehicleReg, f.efficiencyKmPerL);
+      }
+    });
+    return map;
+  }, [fuelLogs]);
+
+  const enriched = useMemo(() => {
+    return vehicles.map((v) => {
+      const displayStatus: Exclude<FleetFilter, 'All' | 'Expiring soon'> =
+        v.status === 'Grounded'
+          ? 'In workshop'
+          : activeRegs.has(v.regNumber)
+            ? 'On trip'
+            : 'Available';
+      const isExpiring = [v.fcExpiry, v.permitExpiry, v.insuranceExpiry].some(
+        (d) => daysUntil(d) <= 30
+      );
+      const actualMileage = mileageByReg.get(v.regNumber) ?? 3.8;
+      const targetMileage = 4.2;
+      return { v, displayStatus, isExpiring, actualMileage, targetMileage };
+    });
+  }, [vehicles, activeRegs, mileageByReg]);
+
+  const filtered = useMemo(() => {
+    if (filter === 'All') return enriched;
+    if (filter === 'Expiring soon') return enriched.filter((x) => x.isExpiring);
+    return enriched.filter((x) => x.displayStatus === filter);
+  }, [enriched, filter]);
+
+  const tabs: FleetFilter[] = [
+    'All',
+    'On trip',
+    'Available',
+    'In workshop',
+    'Expiring soon',
+  ];
+
+  const statusPillClass = (
+    st: Exclude<FleetFilter, 'All' | 'Expiring soon'>
+  ) =>
+    st === 'On trip'
+      ? 'af-s-transit'
+      : st === 'Available'
+        ? 'af-s-avail'
+        : 'af-s-work';
 
   return (
-    <section className="flex flex-col gap-gutter-lg">
-      <div className="flex flex-wrap items-center justify-between gap-gutter-md">
-        <div className="flex flex-wrap items-center gap-gutter-sm">
-          <div
-            className="inline-flex p-gutter-xs rounded-md bg-light-surface-container dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant"
-            role="tablist"
-          >
-            {(['All', 'Active', 'Expiring', 'Grounded'] as const).map((status) => (
+    <section className="af-rise" aria-label="Fleet">
+      <div className="af-page-head">
+        <div>
+          <h1>Fleet</h1>
+          <p>Vehicles, compliance expiry and mileage against target.</p>
+        </div>
+
+        <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center' }}>
+          <div className="af-seg" role="group" aria-label="Filter vehicles">
+            {tabs.map((tab) => (
               <button
-                key={status}
+                key={tab}
                 type="button"
-                onClick={() => setFilterStatus(status)}
-                className={`px-gutter-md py-gutter-xs rounded-sm font-label text-label-md transition-colors duration-state-change whitespace-nowrap shrink-0 ${
-                  filterStatus === status
-                    ? 'bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary'
-                    : 'text-light-on-surface-variant dark:text-dark-on-surface-variant'
-                }`}
+                aria-pressed={filter === tab}
+                onClick={() => setFilter(tab)}
               >
-                {status}
+                {tab}
               </button>
             ))}
           </div>
-
-          <input
-            type="text"
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="Filter reg. no or driver..."
-            className="w-56 px-gutter-md py-gutter-xs rounded-md border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-lowest dark:bg-dark-surface-container font-body text-body-md"
-          />
+          <button
+            type="button"
+            className="af-btn af-btn-dark"
+            onClick={onOpenAddVehicle}
+          >
+            <Plus size={18} strokeWidth={2.2} aria-hidden="true" />
+            <span>Add vehicle</span>
+          </button>
         </div>
-
-        <button
-          type="button"
-          onClick={onOpenAddVehicle}
-          className="inline-flex items-center gap-gutter-xs px-gutter-lg py-gutter-sm rounded-md bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary font-label text-label-lg whitespace-nowrap shrink-0"
-        >
-          <span className="material-symbols-outlined text-[18px]" aria-hidden="true">
-            add
-          </span>
-          <span>Register Vehicle</span>
-        </button>
       </div>
 
-      <article className="rounded-lg bg-light-surface-container-lowest/80 dark:bg-dark-surface-container/80 border border-light-outline-variant dark:border-dark-outline-variant p-gutter-xl">
-        <header className="flex flex-wrap items-center justify-between gap-gutter-md mb-gutter-lg">
-          <div>
-            <h2 className="font-headline text-headline-sm">Tamil Nadu Fleet Roster</h2>
-            <p className="font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
-              RC, Fitness Certificate (FC), National Permit &amp; Insurance compliance
-            </p>
-          </div>
-          <span className="px-gutter-md py-gutter-xs rounded-full bg-light-surface-container-high dark:bg-dark-surface-container-high font-label text-label-md tabular-nums">
-            {totalRegistered} Registered Units
-          </span>
-        </header>
-
-        {/* Mobile compact vehicle cards (no horizontal scroll) */}
-        <div className="flex flex-col gap-2.5 md:hidden">
-          {filtered.length === 0 ? (
-            <p className="py-6 text-center font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
-              No vehicles match the selected filter.
-            </p>
-          ) : (
-            filtered.map((vehicle) => (
-              <button
-                key={vehicle.id}
-                type="button"
-                onClick={() => onSelectVehicle(vehicle.id)}
-                className="w-full text-left p-3.5 rounded-md bg-light-surface-container-low dark:bg-dark-surface-container-high border border-light-outline-variant dark:border-dark-outline-variant active:scale-[0.99] transition-all flex flex-col gap-1.5"
+      {filtered.length === 0 ? (
+        <div className="af-card af-empty">
+          No vehicles match this filter.
+        </div>
+      ) : (
+        <div className="af-vgrid">
+          {filtered.map(({ v, displayStatus, actualMileage, targetMileage }) => {
+            const pct = Math.min(100, Math.round((actualMileage / targetMileage) * 100));
+            const chips = [
+              { title: 'RC', ...formatExpiryChip(v.fcExpiry) },
+              { title: 'FC', ...formatExpiryChip(v.fcExpiry) },
+              { title: 'Permit', ...formatExpiryChip(v.permitExpiry) },
+              { title: 'Insurance', ...formatExpiryChip(v.insuranceExpiry) },
+            ];
+            return (
+              <article
+                key={v.id}
+                className="af-card af-veh"
+                style={{ cursor: 'pointer' }}
+                tabIndex={0}
+                onClick={() => onSelectVehicle(v.id)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') onSelectVehicle(v.id);
+                }}
               >
-                <div className="flex items-center justify-between gap-2">
-                  <span className="font-mono text-mono-sm font-semibold text-light-on-surface dark:text-dark-on-surface">
-                    {vehicle.regNumber}
-                  </span>
-                  <span
-                    className={`inline-flex px-2.5 py-0.5 rounded-full font-label text-[11px] whitespace-nowrap ${vehicleStatusBadge(
-                      vehicle.status
-                    )}`}
-                  >
-                    {vehicle.status}
+                <div
+                  style={{
+                    display: 'flex',
+                    justifyContent: 'space-between',
+                    gap: 8,
+                    alignItems: 'center',
+                    flexWrap: 'wrap',
+                  }}
+                >
+                  <span className="af-plate">{v.regNumber}</span>
+                  <span className={`af-pill ${statusPillClass(displayStatus)}`}>
+                    {displayStatus}
                   </span>
                 </div>
-                <p className="font-body text-body-sm text-light-on-surface dark:text-dark-on-surface">
-                  {vehicle.type} · Driver: <span className="text-light-on-surface-variant dark:text-dark-on-surface-variant">{vehicle.assignedDriver}</span>
-                </p>
-                <p className="font-body text-[12px] text-light-on-surface-variant dark:text-dark-on-surface-variant truncate">
-                  {vehicle.complianceNote}
-                </p>
-              </button>
-            ))
-          )}
-        </div>
 
-        {/* Desktop full roster table */}
-        <div className="hidden md:block overflow-x-auto">
-          <table className="w-full text-left border-collapse">
-            <thead>
-              <tr className="border-b border-light-outline-variant dark:border-dark-outline-variant">
-                <th className="pb-gutter-sm font-label text-label-md text-light-on-surface-variant dark:text-dark-on-surface-variant">
-                  Reg. Number
-                </th>
-                <th className="pb-gutter-sm font-label text-label-md text-light-on-surface-variant dark:text-dark-on-surface-variant">
-                  Vehicle Type
-                </th>
-                <th className="pb-gutter-sm font-label text-label-md text-light-on-surface-variant dark:text-dark-on-surface-variant">
-                  Assigned Driver
-                </th>
-                <th className="pb-gutter-sm font-label text-label-md text-light-on-surface-variant dark:text-dark-on-surface-variant">
-                  RC / FC / Permit / Ins.
-                </th>
-                <th className="pb-gutter-sm font-label text-label-md text-light-on-surface-variant dark:text-dark-on-surface-variant text-right">
-                  Status
-                </th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-light-outline-variant dark:divide-dark-outline-variant">
-              {filtered.length === 0 ? (
-                <tr>
-                  <td
-                    colSpan={5}
-                    className="py-gutter-xl text-center font-body text-body-md text-light-on-surface-variant dark:text-dark-on-surface-variant"
+                <div>
+                  <b>{v.type}</b>{' '}
+                  <span className="af-muted">· {v.assignedDriver || 'Unassigned'}</span>
+                </div>
+
+                <div className="af-exp">
+                  {chips.map((c) => (
+                    <div key={c.title} className={c.tone}>
+                      <span>{c.title}</span>
+                      <span className="af-num">{c.label}</span>
+                    </div>
+                  ))}
+                </div>
+
+                <div>
+                  <div
+                    style={{ display: 'flex', justifyContent: 'space-between' }}
+                    className="af-small"
                   >
-                    No vehicles match the selected filter.
-                  </td>
-                </tr>
-              ) : (
-                filtered.map((vehicle) => (
-                  <tr
-                    key={vehicle.id}
-                    onClick={() => onSelectVehicle(vehicle.id)}
-                    className="cursor-pointer hover:bg-light-surface-container-low dark:hover:bg-dark-surface-container-high transition-colors duration-state-change"
-                  >
-                    <td className="py-gutter-md font-mono text-mono-sm whitespace-nowrap pr-gutter-md">
-                      {vehicle.regNumber}
-                    </td>
-                    <td className="py-gutter-md font-body text-body-md pr-gutter-md">
-                      {vehicle.type}
-                    </td>
-                    <td className="py-gutter-md font-body text-body-md pr-gutter-md">
-                      {vehicle.assignedDriver}
-                    </td>
-                    <td className="py-gutter-md font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant pr-gutter-md">
-                      {vehicle.complianceNote}
-                    </td>
-                    <td className="py-gutter-md text-right">
-                      <span
-                        className={`inline-flex px-gutter-md py-gutter-xs rounded-full font-label text-label-sm whitespace-nowrap ${vehicleStatusBadge(
-                          vehicle.status
-                        )}`}
-                      >
-                        {vehicle.status}
-                      </span>
-                    </td>
-                  </tr>
-                ))
-              )}
-            </tbody>
-          </table>
+                    <span className="af-muted">Mileage</span>
+                    <b className="af-num">
+                      {actualMileage.toFixed(1)} of {targetMileage.toFixed(1)} km/L
+                    </b>
+                  </div>
+                  <div className="af-meter" style={{ marginTop: 6 }}>
+                    <i style={{ width: `${pct}%` }} />
+                  </div>
+                </div>
+              </article>
+            );
+          })}
         </div>
-      </article>
+      )}
     </section>
   );
 };

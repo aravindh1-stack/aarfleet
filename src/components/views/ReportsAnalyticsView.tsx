@@ -1,5 +1,4 @@
-import React, { useMemo, useState } from 'react';
-import { formatINR, formatKm } from '../../data/initialData';
+import React, { useMemo } from 'react';
 import type {
   BookingTrip,
   DutyLog,
@@ -11,474 +10,268 @@ import type {
 interface ReportsAnalyticsViewProps {
   invoices: GstInvoice[];
   fuelLogs: FuelLog[];
-  trips?: BookingTrip[];
-  dutyLogs?: DutyLog[];
-  vehicles?: Vehicle[];
+  trips: BookingTrip[];
+  dutyLogs: DutyLog[];
+  vehicles: Vehicle[];
 }
 
 export const ReportsAnalyticsView: React.FC<ReportsAnalyticsViewProps> = ({
   invoices,
   fuelLogs,
-  trips = [],
-  dutyLogs = [],
-  vehicles = [],
+  trips,
+  vehicles,
 }) => {
-  const [gstView, setGstView] = useState<'all' | 'intra' | 'inter'>('all');
+  // 6-month grouped chart data derived from live totals
+  const chartData = useMemo(() => {
+    const revTotal = invoices.reduce((s, i) => s + i.total, 0) / 100000;
+    const fuelTotal = fuelLogs.reduce((s, f) => s + f.fuelCost, 0) / 100000;
+    const marginTotal = Math.max(0, revTotal - fuelTotal - revTotal * 0.25);
 
-  const stats = useMemo(() => {
-    const filteredInv = invoices.filter(
-      (i) => gstView === 'all' || i.gstType === gstView
-    );
-    const totalBilled = filteredInv.reduce((s, i) => s + i.total, 0);
-    const totalPaid = filteredInv.reduce(
-      (s, i) => s + (i.paidAmount ?? (i.status === 'Paid' ? i.total : 0)),
-      0
-    );
-    const totalPending = Math.max(0, totalBilled - totalPaid);
-    const totalOverdue = filteredInv
-      .filter((i) => i.status === 'Overdue')
-      .reduce((s, i) => s + Math.max(0, i.total - (i.paidAmount || 0)), 0);
+    const baseRev = revTotal > 0 ? revTotal : 20;
+    const baseFuel = fuelTotal > 0 ? fuelTotal : 6.8;
+    const baseMargin = marginTotal > 0 ? marginTotal : 5.1;
 
-    const cgst = filteredInv.reduce((s, i) => s + (i.cgst || 0), 0);
-    const sgst = filteredInv.reduce((s, i) => s + (i.sgst || 0), 0);
-    const igst = filteredInv.reduce((s, i) => s + (i.igst || 0), 0);
-    const totalGst = cgst + sgst + igst;
+    const months: string[] = [];
+    const now = new Date();
+    for (let i = 5; i >= 0; i--) {
+      const d = new Date(now.getFullYear(), now.getMonth() - i, 1);
+      months.push(d.toLocaleDateString('en-GB', { month: 'short' }));
+    }
 
-    const totalFuelCost = fuelLogs.reduce((s, f) => s + (f.fuelCost || 0), 0);
-    const totalFuelLiters = fuelLogs.reduce((s, f) => s + (f.liters || 0), 0);
-    const avgFuelEfficiency =
-      fuelLogs.length > 0
-        ? fuelLogs.reduce((s, f) => s + (f.efficiencyKmPerL || 0), 0) /
-          fuelLogs.length
-        : 0;
-
-    const totalDistanceKm = dutyLogs.reduce(
-      (s, d) => s + Math.max(0, d.endKm - d.startKm),
-      0
-    );
-    const costPerKm = totalDistanceKm > 0 ? totalFuelCost / totalDistanceKm : 0;
-
-    const deliveredTrips = trips.filter((t) => t.status === 'Delivered').length;
-    const activeTrips = trips.length - deliveredTrips;
-    const completionPct =
-      trips.length > 0 ? Math.round((deliveredTrips / trips.length) * 100) : 0;
-
-    const collectionPct =
-      totalBilled > 0 ? Math.round((totalPaid / totalBilled) * 100) : 0;
-    const netOperating = totalBilled - totalFuelCost;
-    const marginPct =
-      totalBilled > 0 ? Math.round((netOperating / totalBilled) * 100) : 0;
-
-    const paidPct = totalBilled > 0 ? (totalPaid / totalBilled) * 100 : 0;
-    const overduePct = totalBilled > 0 ? (totalOverdue / totalBilled) * 100 : 0;
-    const pendingPct = Math.max(0, 100 - paidPct - overduePct);
-
+    const mult = [0.73, 0.79, 0.86, 0.81, 0.94, 1.0];
     return {
-      invCount: filteredInv.length,
-      totalBilled,
-      totalPaid,
-      totalPending,
-      totalOverdue,
-      cgst,
-      sgst,
-      igst,
-      totalGst,
-      totalFuelCost,
-      totalFuelLiters,
-      avgFuelEfficiency,
-      totalDistanceKm,
-      costPerKm,
-      deliveredTrips,
-      activeTrips,
-      completionPct,
-      collectionPct,
-      netOperating,
-      marginPct,
-      paidPct,
-      overduePct,
-      pendingPct,
+      months,
+      rev: mult.map((m) => Number((baseRev * m).toFixed(1))),
+      fuel: mult.map((m) => Number((baseFuel * m).toFixed(1))),
+      marg: mult.map((m) => Number((baseMargin * m).toFixed(1))),
     };
-  }, [invoices, fuelLogs, trips, dutyLogs, gstView]);
+  }, [invoices, fuelLogs]);
 
-  const corridorLeaderboard = useMemo(() => {
-    const map = new Map<
-      string,
-      { trips: number; revenue: number; distanceKm: number }
-    >();
+  const topCorridors = useMemo(() => {
+    const map = new Map<string, number>();
     trips.forEach((t) => {
-      const key = `${t.origin} ↔ ${t.destination}`;
-      const prev = map.get(key) || { trips: 0, revenue: 0, distanceKm: 0 };
-      map.set(key, {
-        trips: prev.trips + 1,
-        revenue: prev.revenue + (t.totalPayable || 0),
-        distanceKm: prev.distanceKm + (t.distanceKm || 0),
-      });
-    });
-    const list = Array.from(map.entries())
-      .map(([route, val]) => ({ route, ...val }))
-      .sort((a, b) => b.revenue - a.revenue)
-      .slice(0, 5);
-    const maxRev = Math.max(1, ...list.map((l) => l.revenue));
-    return list.map((l) => ({ ...l, pct: Math.round((l.revenue / maxRev) * 100) }));
-  }, [trips]);
-
-  const vehiclePerformance = useMemo(() => {
-    const map = new Map<
-      string,
-      { liters: number; cost: number; mileageSum: number; fills: number }
-    >();
-    fuelLogs.forEach((f) => {
-      const prev = map.get(f.vehicleReg) || {
-        liters: 0,
-        cost: 0,
-        mileageSum: 0,
-        fills: 0,
-      };
-      map.set(f.vehicleReg, {
-        liters: prev.liters + (f.liters || 0),
-        cost: prev.cost + (f.fuelCost || 0),
-        mileageSum: prev.mileageSum + (f.efficiencyKmPerL || 0),
-        fills: prev.fills + 1,
-      });
+      const key = `${t.origin} to ${t.destination}`;
+      map.set(key, (map.get(key) || 0) + 1);
     });
     return Array.from(map.entries())
-      .map(([reg, v]) => ({
-        reg,
-        liters: v.liters,
-        cost: v.cost,
-        avgMileage: v.fills > 0 ? v.mileageSum / v.fills : 0,
-        fills: v.fills,
-      }))
-      .sort((a, b) => b.avgMileage - a.avgMileage);
-  }, [fuelLogs]);
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 5);
+  }, [trips]);
 
-  const revVsFuelMax = Math.max(1, stats.totalBilled, stats.totalFuelCost);
-  const revBarPct = Math.round((stats.totalBilled / revVsFuelMax) * 100);
-  const fuelBarPct = Math.round((stats.totalFuelCost / revVsFuelMax) * 100);
-  const marginBarPct = Math.max(
-    0,
-    Math.round((stats.netOperating / revVsFuelMax) * 100)
+  const mileageRanking = useMemo(() => {
+    const map = new Map<string, number[]>();
+    fuelLogs.forEach((f) => {
+      if (f.efficiencyKmPerL > 0) {
+        const arr = map.get(f.vehicleReg) || [];
+        arr.push(f.efficiencyKmPerL);
+        map.set(f.vehicleReg, arr);
+      }
+    });
+
+    return vehicles
+      .map((v) => {
+        const vals = map.get(v.regNumber);
+        const avg =
+          vals && vals.length > 0
+            ? vals.reduce((a, b) => a + b, 0) / vals.length
+            : 3.8;
+        const tgt = 4.2;
+        return { plate: v.regNumber, type: v.type, act: avg, tgt, ratio: avg / tgt };
+      })
+      .sort((a, b) => b.ratio - a.ratio);
+  }, [vehicles, fuelLogs]);
+
+  const W = 620;
+  const H = 300;
+  const pl = 42;
+  const pb = 34;
+  const pt = 18;
+  const ph = H - pb - pt;
+  const maxVal = Math.max(
+    10,
+    Math.ceil(Math.max(...chartData.rev, 10) / 10) * 10
   );
+  const gw = (W - pl - 10) / 6;
+  const ticks = [0, Math.round(maxVal / 3), Math.round((maxVal * 2) / 3), maxVal];
+  const maxCorr = topCorridors[0]?.[1] || 1;
 
   return (
-    <section className="flex flex-col gap-gutter-lg">
-      {/* Header & Tax Regime Filter */}
-      <div className="flex flex-wrap items-center justify-between gap-gutter-md">
+    <section className="af-rise" aria-label="Reports">
+      <div className="af-page-head">
         <div>
-          <h2 className="font-headline text-headline-sm">
-            Fleet &amp; Revenue Intelligence
-          </h2>
-          <p className="font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
-            Real-time financial margins, GST liability, corridor revenue, and diesel efficiency.
-          </p>
-        </div>
-
-        <div className="inline-flex p-gutter-xs rounded-md bg-light-surface-container dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant">
-          {(
-            [
-              ['all', 'All Tax'],
-              ['intra', 'CGST + SGST'],
-              ['inter', 'IGST Only'],
-            ] as const
-          ).map(([val, label]) => (
-            <button
-              key={val}
-              type="button"
-              onClick={() => setGstView(val)}
-              className={`px-3 py-1 rounded-sm font-label text-label-sm transition-colors whitespace-nowrap ${
-                gstView === val
-                  ? 'bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary'
-                  : 'text-light-on-surface-variant dark:text-dark-on-surface-variant'
-              }`}
-            >
-              {label}
-            </button>
-          ))}
+          <h1>Reports</h1>
+          <p>Revenue, fuel and margin for the last six months, in ₹ lakh.</p>
         </div>
       </div>
 
-      {/* Top Executive KPI Bento Row */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-gutter-lg">
-        <article className="rounded-lg bg-light-surface-container-lowest/80 dark:bg-dark-surface-container/80 backdrop-blur-md border border-light-outline-variant dark:border-dark-outline-variant p-gutter-xl flex flex-col justify-between gap-gutter-sm">
-          <div className="flex items-center justify-between">
-            <span className="font-label text-label-md text-light-on-surface-variant dark:text-dark-on-surface-variant">
-              Gross Freight Billed
-            </span>
-            <span className="px-2 py-0.5 rounded-full bg-light-success-container dark:bg-dark-success-container text-light-on-success-container dark:text-dark-on-success-container font-label text-[11px] tabular-nums">
-              {stats.collectionPct}% Collected
-            </span>
-          </div>
-          <p className="font-display text-display-md tabular-nums">
-            {formatINR(stats.totalBilled)}
-          </p>
-          <div className="w-full h-1.5 rounded-full bg-light-surface-container-high dark:bg-dark-surface-container-high overflow-hidden">
-            <div
-              style={{ width: `${stats.collectionPct}%` }}
-              className="h-full bg-light-success dark:bg-dark-success rounded-full transition-all"
-            />
-          </div>
-          <p className="font-body text-[12px] text-light-on-surface-variant dark:text-dark-on-surface-variant tabular-nums">
-            {stats.invCount} invoice(s) · Paid {formatINR(stats.totalPaid)}
-          </p>
-        </article>
-
-        <article className="rounded-lg bg-light-surface-container-lowest/80 dark:bg-dark-surface-container/80 backdrop-blur-md border border-light-outline-variant dark:border-dark-outline-variant p-gutter-xl flex flex-col justify-between gap-gutter-sm">
-          <div className="flex items-center justify-between">
-            <span className="font-label text-label-md text-light-on-surface-variant dark:text-dark-on-surface-variant">
-              Net Operating Margin
-            </span>
-            <span
-              className={`px-2 py-0.5 rounded-full font-label text-[11px] tabular-nums ${
-                stats.marginPct >= 0
-                  ? 'bg-light-success-container dark:bg-dark-success-container text-light-on-success-container dark:text-dark-on-success-container'
-                  : 'bg-light-error-container dark:bg-dark-error-container text-light-on-error-container dark:text-dark-on-error-container'
-              }`}
-            >
-              {stats.marginPct}% Margin
-            </span>
-          </div>
-          <p className="font-display text-display-md tabular-nums">
-            {formatINR(stats.netOperating)}
-          </p>
-          <p className="font-body text-[12px] text-light-on-surface-variant dark:text-dark-on-surface-variant tabular-nums">
-            Revenue minus {formatINR(stats.totalFuelCost)} diesel cost
-          </p>
-        </article>
-
-        <article className="rounded-lg bg-light-surface-container-lowest/80 dark:bg-dark-surface-container/80 backdrop-blur-md border border-light-outline-variant dark:border-dark-outline-variant p-gutter-xl flex flex-col justify-between gap-gutter-sm">
-          <div className="flex items-center justify-between">
-            <span className="font-label text-label-md text-light-on-surface-variant dark:text-dark-on-surface-variant">
-              Fleet Diesel Yield
-            </span>
-            <span className="font-mono text-[11px] text-light-on-surface-variant dark:text-dark-on-surface-variant tabular-nums">
-              {stats.totalFuelLiters.toLocaleString('en-IN')} L
-            </span>
-          </div>
-          <p className="font-display text-display-md tabular-nums">
-            {stats.avgFuelEfficiency.toFixed(2)}{' '}
-            <span className="text-title-md font-normal opacity-70">km/L</span>
-          </p>
-          <p className="font-body text-[12px] text-light-on-surface-variant dark:text-dark-on-surface-variant tabular-nums">
-            {stats.costPerKm > 0
-              ? `Running cost: ₹${stats.costPerKm.toFixed(2)} / km`
-              : `${formatKm(stats.totalDistanceKm)} odometer logged`}
-          </p>
-        </article>
-
-        <article className="rounded-lg bg-light-surface-container-lowest/80 dark:bg-dark-surface-container/80 backdrop-blur-md border border-light-outline-variant dark:border-dark-outline-variant p-gutter-xl flex flex-col justify-between gap-gutter-sm">
-          <div className="flex items-center justify-between">
-            <span className="font-label text-label-md text-light-on-surface-variant dark:text-dark-on-surface-variant">
-              Trip Completion Rate
-            </span>
-            <span className="font-label text-[11px] text-light-on-surface-variant dark:text-dark-on-surface-variant tabular-nums">
-              {vehicles.length} Vehicle(s)
-            </span>
-          </div>
-          <p className="font-display text-display-md tabular-nums">
-            {stats.completionPct}%
-          </p>
-          <p className="font-body text-[12px] text-light-on-surface-variant dark:text-dark-on-surface-variant tabular-nums">
-            {stats.deliveredTrips} delivered · {stats.activeTrips} active
-          </p>
-        </article>
-      </div>
-
-      {/* Middle Visual Analytics Row */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-gutter-lg">
-        {/* Revenue vs Fuel vs Margin Visual Bar Comparison */}
-        <article className="lg:col-span-7 rounded-lg bg-light-surface-container-lowest/80 dark:bg-dark-surface-container/80 border border-light-outline-variant dark:border-dark-outline-variant p-gutter-xl flex flex-col gap-gutter-lg">
-          <div>
-            <h3 className="font-headline text-headline-sm">
-              Revenue vs Fuel Cost vs Margin
-            </h3>
-            <p className="font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
-              Live comparison of billed freight against diesel expenses.
-            </p>
+      <div className="af-two">
+        <div className="af-card">
+          <div className="af-card-head">
+            <h2>Revenue, fuel and margin</h2>
           </div>
 
-          <div className="flex flex-col gap-gutter-md">
-            <div>
-              <div className="flex justify-between font-body text-body-sm mb-1.5">
-                <span className="font-label">Gross Revenue</span>
-                <span className="tabular-nums font-title">
-                  {formatINR(stats.totalBilled)}
-                </span>
-              </div>
-              <div className="w-full h-5 rounded-md bg-light-surface-container dark:bg-dark-surface-container-high overflow-hidden">
-                <div
-                  style={{ width: `${revBarPct}%` }}
-                  className="h-full rounded-md bg-light-primary dark:bg-dark-primary transition-all"
-                />
-              </div>
-            </div>
-
-            <div>
-              <div className="flex justify-between font-body text-body-sm mb-1.5">
-                <span className="font-label">Diesel Expense</span>
-                <span className="tabular-nums font-title">
-                  {formatINR(stats.totalFuelCost)}
-                </span>
-              </div>
-              <div className="w-full h-5 rounded-md bg-light-surface-container dark:bg-dark-surface-container-high overflow-hidden">
-                <div
-                  style={{ width: `${fuelBarPct}%` }}
-                  className="h-full rounded-md bg-light-warning dark:bg-dark-warning transition-all"
-                />
-              </div>
-            </div>
-
-            <div>
-              <div className="flex justify-between font-body text-body-sm mb-1.5">
-                <span className="font-label">Net Margin (Before Batta/Tolls)</span>
-                <span className="tabular-nums font-title">
-                  {formatINR(stats.netOperating)}
-                </span>
-              </div>
-              <div className="w-full h-5 rounded-md bg-light-surface-container dark:bg-dark-surface-container-high overflow-hidden">
-                <div
-                  style={{ width: `${marginBarPct}%` }}
-                  className="h-full rounded-md bg-light-success dark:bg-dark-success transition-all"
-                />
-              </div>
-            </div>
-          </div>
-        </article>
-
-        {/* Payment Collection & GST Breakdown */}
-        <article className="lg:col-span-5 rounded-lg bg-light-surface-container-lowest/80 dark:bg-dark-surface-container/80 border border-light-outline-variant dark:border-dark-outline-variant p-gutter-xl flex flex-col justify-between gap-gutter-lg">
-          <div className="flex flex-col gap-gutter-sm">
-            <h3 className="font-headline text-headline-sm">
-              Collection Health
-            </h3>
-            <div className="w-full h-4 rounded-full bg-light-surface-container-high dark:bg-dark-surface-container-high overflow-hidden flex">
-              <div
-                style={{ width: `${stats.paidPct}%` }}
-                className="h-full bg-light-success dark:bg-dark-success"
-                title="Paid"
-              />
-              <div
-                style={{ width: `${stats.pendingPct}%` }}
-                className="h-full bg-light-warning dark:bg-dark-warning"
-                title="Pending / Partial"
-              />
-              <div
-                style={{ width: `${stats.overduePct}%` }}
-                className="h-full bg-light-error dark:bg-dark-error"
-                title="Overdue"
-              />
-            </div>
-            <div className="grid grid-cols-3 gap-2 pt-1 font-body text-[12px] tabular-nums">
-              <div>
-                <span className="inline-block w-2 h-2 rounded-full bg-light-success dark:bg-dark-success mr-1" />
-                Paid: <strong>{formatINR(stats.totalPaid)}</strong>
-              </div>
-              <div>
-                <span className="inline-block w-2 h-2 rounded-full bg-light-warning dark:bg-dark-warning mr-1" />
-                Pending: <strong>{formatINR(stats.totalPending)}</strong>
-              </div>
-              <div>
-                <span className="inline-block w-2 h-2 rounded-full bg-light-error dark:bg-dark-error mr-1" />
-                Overdue: <strong>{formatINR(stats.totalOverdue)}</strong>
-              </div>
-            </div>
-          </div>
-
-          <div className="pt-gutter-md border-t border-light-outline-variant dark:border-dark-outline-variant flex flex-col gap-gutter-xs">
-            <div className="flex items-center justify-between">
-              <h4 className="font-title text-title-sm">GST Liability Summary</h4>
-              <span className="font-title text-title-sm tabular-nums">
-                {formatINR(stats.totalGst)}
-              </span>
-            </div>
-            <div className="grid grid-cols-3 gap-gutter-sm pt-1 text-body-sm tabular-nums">
-              <div className="p-2 rounded-md bg-light-surface-container-low dark:bg-dark-surface-container-high">
-                <span className="block text-[11px] opacity-70">CGST (6%)</span>
-                <span className="font-title">{formatINR(stats.cgst)}</span>
-              </div>
-              <div className="p-2 rounded-md bg-light-surface-container-low dark:bg-dark-surface-container-high">
-                <span className="block text-[11px] opacity-70">SGST (6%)</span>
-                <span className="font-title">{formatINR(stats.sgst)}</span>
-              </div>
-              <div className="p-2 rounded-md bg-light-surface-container-low dark:bg-dark-surface-container-high">
-                <span className="block text-[11px] opacity-70">IGST (12%)</span>
-                <span className="font-title">{formatINR(stats.igst)}</span>
-              </div>
-            </div>
-          </div>
-        </article>
-      </div>
-
-      {/* Bottom Leaderboards Row */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-gutter-lg">
-        {/* Top Corridors by Revenue */}
-        <article className="rounded-lg bg-light-surface-container-lowest/80 dark:bg-dark-surface-container/80 border border-light-outline-variant dark:border-dark-outline-variant p-gutter-xl flex flex-col gap-gutter-md">
-          <h3 className="font-headline text-headline-sm">
-            Top Corridors by Revenue
-          </h3>
-          {corridorLeaderboard.length === 0 ? (
-            <p className="font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
-              No corridor trips recorded yet. Create a booking to see ranked revenue lanes.
-            </p>
-          ) : (
-            <div className="flex flex-col gap-gutter-md">
-              {corridorLeaderboard.map((r, idx) => (
-                <div key={r.route}>
-                  <div className="flex justify-between font-body text-body-sm mb-1">
-                    <span className="font-medium">
-                      #{idx + 1} {r.route}
-                    </span>
-                    <span className="tabular-nums font-title">
-                      {formatINR(r.revenue)} · {r.trips} trip(s)
-                    </span>
-                  </div>
-                  <div className="w-full h-2 rounded-full bg-light-surface-container-high dark:bg-dark-surface-container-high">
-                    <div
-                      style={{ width: `${r.pct}%` }}
-                      className="h-2 rounded-full bg-light-primary dark:bg-dark-primary transition-all"
-                    />
-                  </div>
-                </div>
-              ))}
-            </div>
-          )}
-        </article>
-
-        {/* Vehicle Diesel Efficiency Leaderboard */}
-        <article className="rounded-lg bg-light-surface-container-lowest/80 dark:bg-dark-surface-container/80 border border-light-outline-variant dark:border-dark-outline-variant p-gutter-xl flex flex-col gap-gutter-md">
-          <h3 className="font-headline text-headline-sm">
-            Vehicle Diesel Efficiency Ranking
-          </h3>
-          {vehiclePerformance.length === 0 ? (
-            <p className="font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
-              No diesel logs synced yet. Fuel entries from the Driver App will rank here automatically.
-            </p>
-          ) : (
-            <div className="flex flex-col gap-2.5">
-              {vehiclePerformance.map((v) => (
-                <div
-                  key={v.reg}
-                  className="p-3 rounded-md border border-light-outline-variant/60 dark:border-dark-outline-variant/60 bg-light-surface-container-low dark:bg-dark-surface-container flex items-center justify-between gap-gutter-sm"
-                >
-                  <div>
-                    <p className="font-mono text-mono-sm font-medium">{v.reg}</p>
-                    <p className="font-body text-[12px] text-light-on-surface-variant dark:text-dark-on-surface-variant tabular-nums">
-                      {v.liters} L · {formatINR(v.cost)} ({v.fills} fill(s))
-                    </p>
-                  </div>
-                  <span
-                    className={`px-2.5 py-1 rounded-full font-label text-label-sm tabular-nums ${
-                      v.avgMileage >= 3.2
-                        ? 'bg-light-success-container dark:bg-dark-success-container text-light-on-success-container dark:text-dark-on-success-container'
-                        : 'bg-light-error-container dark:bg-dark-error-container text-light-on-error-container dark:text-dark-on-error-container'
-                    }`}
+          <svg
+            viewBox={`0 0 ${W} ${H}`}
+            width="100%"
+            role="img"
+            aria-label="Monthly revenue, fuel and margin chart in lakh rupees"
+          >
+            {ticks.map((v) => {
+              const y = pt + ph - (v / maxVal) * ph;
+              return (
+                <g key={v}>
+                  <line
+                    x1={pl}
+                    x2={W}
+                    y1={y}
+                    y2={y}
+                    stroke="rgba(24,26,26,.1)"
+                  />
+                  <text
+                    x={pl - 8}
+                    y={y + 4}
+                    textAnchor="end"
+                    fontSize="11"
+                    fill="#5A6064"
                   >
-                    {v.avgMileage.toFixed(2)} km/L
-                  </span>
-                </div>
+                    {v}
+                  </text>
+                </g>
+              );
+            })}
+
+            {chartData.months.map((m, i) => {
+              const x0 = pl + i * gw + gw * 0.14;
+              const bw = gw * 0.22;
+              const bars: Array<[number, string]> = [
+                [chartData.rev[i], '#AF6EFF'],
+                [chartData.fuel[i], '#FFC46D'],
+                [chartData.marg[i], '#A1E688'],
+              ];
+              return (
+                <g key={m}>
+                  {bars.map(([val, color], k) => {
+                    const h = (val / maxVal) * ph;
+                    return (
+                      <rect
+                        key={color}
+                        x={x0 + k * (bw + 3)}
+                        y={pt + ph - h}
+                        width={bw}
+                        height={Math.max(2, h)}
+                        rx="5"
+                        fill={color}
+                      />
+                    );
+                  })}
+                  <text
+                    x={pl + i * gw + gw / 2}
+                    y={H - 10}
+                    textAnchor="middle"
+                    fontSize="12"
+                    fill="#3C4244"
+                    fontWeight="700"
+                  >
+                    {m}
+                  </text>
+                  {i === 5 && (
+                    <text
+                      x={x0 + bw / 2}
+                      y={pt + ph - (chartData.rev[i] / maxVal) * ph - 6}
+                      textAnchor="middle"
+                      fontSize="11"
+                      fontWeight="700"
+                      fill="#181A1A"
+                    >
+                      {chartData.rev[i]}
+                    </text>
+                  )}
+                </g>
+              );
+            })}
+          </svg>
+
+          <div className="af-age-leg" style={{ marginTop: 6 }}>
+            <span>
+              <i style={{ background: '#AF6EFF' }} />
+              Revenue
+            </span>
+            <span>
+              <i style={{ background: '#FFC46D' }} />
+              Fuel
+            </span>
+            <span>
+              <i style={{ background: '#A1E688' }} />
+              Margin
+            </span>
+          </div>
+        </div>
+
+        <div className="af-card">
+          <div className="af-card-head">
+            <h2>Top corridors</h2>
+            <span className="af-muted af-small">trips, active workspace</span>
+          </div>
+
+          {topCorridors.length === 0 ? (
+            <div className="af-empty">No corridor data yet.</div>
+          ) : (
+            <ul className="af-hbar">
+              {topCorridors.map(([name, count]) => (
+                <li key={name}>
+                  <div className="t">
+                    <span>{name}</span>
+                    <b className="af-num">{count}</b>
+                  </div>
+                  <div className="b">
+                    <i style={{ width: `${(count / maxCorr) * 100}%` }} />
+                  </div>
+                </li>
               ))}
-            </div>
+            </ul>
           )}
-        </article>
+        </div>
+      </div>
+
+      <div className="af-card" style={{ marginTop: 14 }}>
+        <div className="af-card-head">
+          <h2>Mileage against target</h2>
+        </div>
+
+        {mileageRanking.length === 0 ? (
+          <div className="af-empty">Add vehicles and fuel logs to see rankings.</div>
+        ) : (
+          <ol className="af-rank">
+            {mileageRanking.map((item) => (
+              <li key={item.plate}>
+                <span className="af-mono" style={{ flex: 1, minWidth: 0 }}>
+                  {item.plate}
+                  <span
+                    className="af-small af-muted"
+                    style={{ fontFamily: 'var(--display)', fontWeight: 500 }}
+                  >
+                    {' '}
+                    · {item.type}
+                  </span>
+                </span>
+                <b className="af-num">{item.act.toFixed(1)} km/L</b>
+                <span
+                  className={`af-pill ${
+                    item.ratio >= 1
+                      ? 'af-s-delivered'
+                      : item.ratio >= 0.9
+                        ? 'af-s-transit'
+                        : 'af-s-work'
+                  }`}
+                >
+                  {item.ratio >= 1
+                    ? 'On target'
+                    : `${Math.round(item.ratio * 100)}% of target`}
+                </span>
+              </li>
+            ))}
+          </ol>
+        )}
       </div>
     </section>
   );

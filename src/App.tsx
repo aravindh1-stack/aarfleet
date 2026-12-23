@@ -1,24 +1,86 @@
-import { useEffect, useState } from 'react';
+import { Suspense, lazy, useEffect, useState } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { SkeletonCard } from './components/ui';
+import { queryKeys } from './lib/queryClient';
+import { AarFleetShell } from './components/AarFleetShell';
 import { BottomSheetModal } from './components/BottomSheetModal';
-import { MobileBottomNav } from './components/MobileBottomNav';
-import { Sidebar } from './components/Sidebar';
-import { TopBar } from './components/TopBar';
-import { BookingsTripsView } from './components/views/BookingsTripsView';
-import { DriversAttendanceView } from './components/views/DriversAttendanceView';
-import { DriverPortalView } from './components/views/DriverPortalView';
-import { FleetView } from './components/views/FleetView';
-import { HubsView } from './components/views/HubsView';
-import { IntegrationsSettingsView } from './components/views/IntegrationsSettingsView';
+import { GlobalSearchModal } from './components/GlobalSearchModal';
+import { NewBookingDrawer, type NewBookingPrefill } from './components/NewBookingDrawer';
+import { RecordPaymentModal } from './components/RecordPaymentModal';
 import { LandingPageView } from './components/views/LandingPageView';
-import { LeadsView } from './components/views/LeadsView';
 import { LegalPageView } from './components/views/LegalPageView';
 import { LoginGatewayView } from './components/views/LoginGatewayView';
-import { LogsBillingView } from './components/views/LogsBillingView';
-import { OfficeDashboardView } from './components/views/OfficeDashboardView';
 import { PendingApprovalView } from './components/views/PendingApprovalView';
-import { ReportsAnalyticsView } from './components/views/ReportsAnalyticsView';
 import { SignupView } from './components/views/SignupView';
-import { SuperAdminView } from './components/views/SuperAdminView';
+
+// Lazy-loaded portal routes (/office, /driver, /super-admin, /design)
+const BookingsTripsView = lazy(() =>
+  import('./components/views/BookingsTripsView').then((m) => ({
+    default: m.BookingsTripsView,
+  }))
+);
+const DesignSystemView = lazy(() =>
+  import('./components/views/DesignSystemView').then((m) => ({
+    default: m.DesignSystemView,
+  }))
+);
+const DriversAttendanceView = lazy(() =>
+  import('./components/views/DriversAttendanceView').then((m) => ({
+    default: m.DriversAttendanceView,
+  }))
+);
+const DriverPortalView = lazy(() =>
+  import('./components/views/DriverPortalView').then((m) => ({
+    default: m.DriverPortalView,
+  }))
+);
+const FleetView = lazy(() =>
+  import('./components/views/FleetView').then((m) => ({
+    default: m.FleetView,
+  }))
+);
+const HubsView = lazy(() =>
+  import('./components/views/HubsView').then((m) => ({
+    default: m.HubsView,
+  }))
+);
+const IntegrationsSettingsView = lazy(() =>
+  import('./components/views/IntegrationsSettingsView').then((m) => ({
+    default: m.IntegrationsSettingsView,
+  }))
+);
+const LeadsView = lazy(() =>
+  import('./components/views/LeadsView').then((m) => ({
+    default: m.LeadsView,
+  }))
+);
+const LogsBillingView = lazy(() =>
+  import('./components/views/LogsBillingView').then((m) => ({
+    default: m.LogsBillingView,
+  }))
+);
+const OfficeDashboardView = lazy(() =>
+  import('./components/views/OfficeDashboardView').then((m) => ({
+    default: m.OfficeDashboardView,
+  }))
+);
+const ReportsAnalyticsView = lazy(() =>
+  import('./components/views/ReportsAnalyticsView').then((m) => ({
+    default: m.ReportsAnalyticsView,
+  }))
+);
+const SuperAdminView = lazy(() =>
+  import('./components/views/SuperAdminView').then((m) => ({
+    default: m.SuperAdminView,
+  }))
+);
+
+const RouteLoadingFallback = () => (
+  <div className="p-4 sm:p-6 space-y-4">
+    <SkeletonCard />
+    <SkeletonCard />
+  </div>
+);
 import {
   mapDriverStepToOfficeStatus,
 } from './services/fleetService';
@@ -76,6 +138,7 @@ import type {
 interface ParsedRoute {
   area:
     | 'landing'
+    | 'design'
     | 'privacy'
     | 'terms'
     | 'signup'
@@ -105,6 +168,19 @@ function parsePathname(pathname: string): ParsedRoute {
   if (clean === '/') {
     return {
       area: 'landing',
+      officeView: 'office-dashboard',
+      bookingTab: 'create',
+      driverTab: 'directory',
+      logsTab: 'duty',
+      integrationsTab: 'integrations',
+      driverRoute: '/driver/home',
+      superAdminRoute: baseSuperAdmin,
+    };
+  }
+
+  if (clean === '/design') {
+    return {
+      area: 'design',
       officeView: 'office-dashboard',
       bookingTab: 'create',
       driverTab: 'directory',
@@ -440,6 +516,10 @@ export default function App() {
   const [expandedBranches, setExpandedBranches] = useState<Record<string, boolean>>({});
   const [isDesktopCollapsed, setIsDesktopCollapsed] = useState(false);
   const [isMobileSidebarOpen, setIsMobileSidebarOpen] = useState(false);
+  const [isGlobalSearchOpen, setIsGlobalSearchOpen] = useState(false);
+  const [isNewBookingDrawerOpen, setIsNewBookingDrawerOpen] = useState(false);
+  const [drawerPrefill, setDrawerPrefill] = useState<NewBookingPrefill | null>(null);
+  const [payModalState, setPayModalState] = useState<{ open: boolean; invoiceId?: string }>({ open: false });
   const [bottomSheet, setBottomSheet] = useState<BottomSheetState>({ type: 'closed' });
   const [bookingPrefill, setBookingPrefill] = useState<{
     consignee: string;
@@ -523,33 +603,45 @@ export default function App() {
     };
   }, []);
 
-  // Load tenant-scoped workspace data from Supabase when authenticated as a workspace member
+  // Load tenant-scoped workspace data via TanStack Query with caching
+  const queryClient = useQueryClient();
+  const activeMember =
+    authContext.status === 'workspace_member' ? authContext.user : null;
+
+  const workspaceQuery = useQuery({
+    queryKey: queryKeys.workspace(
+      activeMember?.id ?? 'anon',
+      activeMember?.company_id ?? 'none'
+    ),
+    queryFn: () => loadWorkspaceState(activeMember!),
+    enabled: Boolean(activeMember),
+  });
+
   useEffect(() => {
-    if (authContext.status !== 'workspace_member') return;
-    let active = true;
-    setIsWorkspaceLoading(true);
-    loadWorkspaceState(authContext.user)
-      .then((loaded) => {
-        if (active) setState(loaded);
-      })
-      .catch((err) => {
-        if (active) {
-          showToast(
-            err instanceof Error ? err.message : 'Failed to load workspace data.'
-          );
-        }
-      })
-      .finally(() => {
-        if (active) setIsWorkspaceLoading(false);
-      });
-    return () => {
-      active = false;
-    };
-  }, [
-    authContext.status,
-    authContext.status === 'workspace_member' ? authContext.user.id : '',
-    authContext.status === 'workspace_member' ? authContext.user.company_id : '',
-  ]);
+    if (workspaceQuery.data) {
+      setState(workspaceQuery.data);
+    }
+  }, [workspaceQuery.data]);
+
+  useEffect(() => {
+    setIsWorkspaceLoading(workspaceQuery.isFetching);
+  }, [workspaceQuery.isFetching]);
+
+  useEffect(() => {
+    if (workspaceQuery.error) {
+      showToast(
+        workspaceQuery.error instanceof Error
+          ? workspaceQuery.error.message
+          : 'Failed to load workspace data.'
+      );
+    }
+  }, [workspaceQuery.error]);
+
+  useEffect(() => {
+    if (authContext.status === 'unauthenticated') {
+      queryClient.removeQueries({ queryKey: ['workspace'] });
+    }
+  }, [authContext.status, queryClient]);
 
   // Handle /auth/callback OAuth redirect cleanly (never fall back to old demo page)
   useEffect(() => {
@@ -842,10 +934,12 @@ export default function App() {
         selectedBookingId: trip.id,
       }));
       setBookingPrefill(null);
-      navigateRoute('/office/bookings/queue');
       showToast(`Created ${trip.bookingCode} (Loading) & invoice ${invoice.invoiceNumber}`);
+      return trip;
     } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Failed to create booking.');
+      const msg = err instanceof Error ? err.message : 'Failed to create booking.';
+      showToast(msg);
+      throw err instanceof Error ? err : new Error(msg);
     }
   };
 
@@ -1474,6 +1568,14 @@ export default function App() {
 
   // ==================== RENDER BY ROUTE AREA ====================
 
+  if (parsed.area === 'design') {
+    return (
+      <Suspense fallback={<RouteLoadingFallback />}>
+        <DesignSystemView onNavigateRoute={navigateRoute} />
+      </Suspense>
+    );
+  }
+
   if (!authReady || parsed.area === 'auth-callback') {
     return (
       <div className="min-h-screen flex items-center justify-center bg-light-background dark:bg-dark-background text-light-on-surface dark:text-dark-on-surface font-body text-body-md">
@@ -1618,16 +1720,18 @@ export default function App() {
   if (parsed.area === 'super-admin' && authContext.status === 'platform_admin') {
     return (
       <>
-        <SuperAdminView
-          route={parsed.superAdminRoute || '/super-admin/dashboard'}
-          tenantDetailId={parsed.superAdminTenantId}
-          currentUser={authContext.user}
-          isDark={isDark}
-          onToggleTheme={handleToggleTheme}
-          onNavigateSuperAdmin={(path) => navigateRoute(path)}
-          onLogout={handleLogout}
-          onShowToast={showToast}
-        />
+        <Suspense fallback={<RouteLoadingFallback />}>
+          <SuperAdminView
+            route={parsed.superAdminRoute || '/super-admin/dashboard'}
+            tenantDetailId={parsed.superAdminTenantId}
+            currentUser={authContext.user}
+            isDark={isDark}
+            onToggleTheme={handleToggleTheme}
+            onNavigateSuperAdmin={(path) => navigateRoute(path)}
+            onLogout={handleLogout}
+            onShowToast={showToast}
+          />
+        </Suspense>
         {toastMessage && (
           <div
             role="status"
@@ -1689,24 +1793,26 @@ export default function App() {
 
     return (
       <>
-        <DriverPortalView
-          route={parsed.driverRoute}
-          company={state.company}
-          currentUser={currentUser}
-          driver={loggedDriver}
-          driverAttendance={driverAttendance}
-          driverTrips={scopedTrips}
-          driverDutyLogs={scopedDutyLogs}
-          driverFuelLogs={scopedFuelLogs}
-          isDark={isDark}
-          onToggleTheme={handleToggleTheme}
-          onNavigateDriver={(r) => navigateRoute(r)}
-          onLogout={handleLogout}
-          onPunchAttendance={handleDriverPunchAttendance}
-          onAdvanceTripStep={handleDriverAdvanceTripStep}
-          onSubmitDriverOdometer={handleDriverSubmitOdometer}
-          onSubmitDriverFuel={handleDriverSubmitFuel}
-        />
+        <Suspense fallback={<RouteLoadingFallback />}>
+          <DriverPortalView
+            route={parsed.driverRoute}
+            company={state.company}
+            currentUser={currentUser}
+            driver={loggedDriver}
+            driverAttendance={driverAttendance}
+            driverTrips={scopedTrips}
+            driverDutyLogs={scopedDutyLogs}
+            driverFuelLogs={scopedFuelLogs}
+            isDark={isDark}
+            onToggleTheme={handleToggleTheme}
+            onNavigateDriver={(r) => navigateRoute(r)}
+            onLogout={handleLogout}
+            onPunchAttendance={handleDriverPunchAttendance}
+            onAdvanceTripStep={handleDriverAdvanceTripStep}
+            onSubmitDriverOdometer={handleDriverSubmitOdometer}
+            onSubmitDriverFuel={handleDriverSubmitFuel}
+          />
+        </Suspense>
         {toastMessage && (
           <div
             role="status"
@@ -1720,52 +1826,55 @@ export default function App() {
     );
   }
 
-  // Office Portal (/office/*)
-  const topbarTitle =
-    parsed.officeView === 'integrations-settings' &&
-    parsed.integrationsTab === 'settings'
-      ? 'Profile & Settings'
-      : VIEW_TITLES[parsed.officeView];
+  // Office Portal (/office/*) — Frosted AarFleetShell matching AarFleet-preview.html
+  const unreadAlertsCount =
+    state.expiryAlerts.length +
+    state.invoices.filter((i) => i.status === 'Overdue' && i.total > (i.paidAmount || 0)).length;
 
   return (
-    <div className="min-h-screen flex flex-col lg:flex-row">
-      <Sidebar
+    <>
+      <AarFleetShell
         currentView={parsed.officeView}
-        bookingTab={parsed.bookingTab}
-        driverTab={parsed.driverTab}
-        logsTab={parsed.logsTab}
-        integrationsTab={parsed.integrationsTab}
-        selectedBookingId={state.selectedBookingId}
         company={state.company}
         currentUser={currentUser}
-        isDesktopCollapsed={isDesktopCollapsed}
-        isMobileOpen={isMobileSidebarOpen}
-        expandedBranches={expandedBranches}
-        onToggleDesktopCollapse={() => setIsDesktopCollapsed((prev) => !prev)}
-        onCloseMobile={() => setIsMobileSidebarOpen(false)}
+        unreadAlertsCount={unreadAlertsCount}
         onNavigateOffice={(path) => navigateRoute(path)}
-        onToggleBranch={handleToggleBranch}
-      />
-
-      <div className="flex-1 flex flex-col min-w-0">
-        <TopBar
-          title={topbarTitle}
-          company={state.company}
-          currentUser={currentUser}
-          onOpenMobileSidebar={() => setIsMobileSidebarOpen(true)}
-          onNewBooking={() => navigateRoute('/office/bookings/new')}
-          onNavigateRoute={navigateRoute}
-          onLogout={handleLogout}
-        />
-
-        <main className="flex-1 w-full px-gutter-lg lg:px-gutter-xl py-gutter-lg pb-24 lg:pb-gutter-xl">
-          {isWorkspaceLoading && (
-            <div className="mb-gutter-md px-gutter-md py-gutter-xs rounded-md bg-light-surface-container dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant font-label text-label-sm text-light-on-surface-variant dark:text-dark-on-surface-variant flex items-center gap-2">
-              <span className="inline-block w-2 h-2 rounded-full bg-light-primary dark:bg-dark-primary animate-pulse" />
-              Syncing workspace data...
-            </div>
-          )}
-          <div className="flex flex-col gap-gutter-xl">
+        onNewBooking={() => {
+          setDrawerPrefill(null);
+          setIsNewBookingDrawerOpen(true);
+        }}
+        onOpenSearch={() => setIsGlobalSearchOpen(true)}
+        onLogout={handleLogout}
+      >
+        {isWorkspaceLoading && (
+          <div
+            style={{
+              marginBottom: 12,
+              padding: '8px 14px',
+              borderRadius: 12,
+              background: 'rgba(255,255,255,0.75)',
+              border: '1px solid var(--line)',
+              fontSize: 13,
+              fontWeight: 600,
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: 8,
+            }}
+          >
+            <span
+              style={{
+                width: 8,
+                height: 8,
+                borderRadius: '50%',
+                background: 'var(--violet)',
+                display: 'inline-block',
+              }}
+            />
+            Syncing workspace data…
+          </div>
+        )}
+        <Suspense fallback={<RouteLoadingFallback />}>
+          <div>
             {parsed.officeView === 'office-dashboard' && (
               <OfficeDashboardView
                 vehicles={state.vehicles}
@@ -1773,6 +1882,8 @@ export default function App() {
                 leads={state.leads}
                 invoices={state.invoices}
                 expiryAlerts={state.expiryAlerts}
+                userName={currentUser.name}
+                companyName={state.company.name}
                 onNavigateOffice={(path) => navigateRoute(path)}
                 onOpenExpiryAction={(alertId) =>
                   setBottomSheet({ type: 'expiry-action', alertId })
@@ -1781,11 +1892,33 @@ export default function App() {
             )}
 
             {parsed.officeView === 'leads' && (
-              <LeadsView
+              <BookingsTripsView
+                activeTab="next"
+                initialSection="leads"
+                trips={state.trips}
                 leads={state.leads}
+                selectedBookingId={state.selectedBookingId}
+                vehicles={state.vehicles}
+                drivers={state.drivers}
+                hubs={state.hubs}
+                company={state.company}
+                prefillDraft={bookingPrefill}
+                onNavigateOffice={(path) => navigateRoute(path)}
+                onCreateBooking={handleCreateBooking}
+                onUpdateTripStatus={handleUpdateTripStatus}
+                onRecordAdvance={handleRecordAdvance}
                 onMoveLeadStage={handleMoveLeadStage}
                 onOpenAddLead={() => setBottomSheet({ type: 'add-lead' })}
-                onConvertLeadToBooking={handleConvertLeadToBooking}
+                onConvertLeadToBooking={(lead) => {
+                  const [from, to] = lead.route.split(/→| to /i).map((s) => s.trim());
+                  setDrawerPrefill({
+                    consignee: lead.company,
+                    pickup: from || '',
+                    delivery: to || '',
+                    baseFreight: lead.estimatedValue || 0,
+                  });
+                  setIsNewBookingDrawerOpen(true);
+                }}
               />
             )}
 
@@ -1793,6 +1926,7 @@ export default function App() {
               <BookingsTripsView
                 activeTab={parsed.bookingTab}
                 trips={state.trips}
+                leads={state.leads}
                 selectedBookingId={parsed.bookingId || state.selectedBookingId}
                 vehicles={state.vehicles}
                 drivers={state.drivers}
@@ -1803,12 +1937,26 @@ export default function App() {
                 onCreateBooking={handleCreateBooking}
                 onUpdateTripStatus={handleUpdateTripStatus}
                 onRecordAdvance={handleRecordAdvance}
+                onMoveLeadStage={handleMoveLeadStage}
+                onOpenAddLead={() => setBottomSheet({ type: 'add-lead' })}
+                onConvertLeadToBooking={(lead) => {
+                  const [from, to] = lead.route.split(/→| to /i).map((s) => s.trim());
+                  setDrawerPrefill({
+                    consignee: lead.company,
+                    pickup: from || '',
+                    delivery: to || '',
+                    baseFreight: lead.estimatedValue || 0,
+                  });
+                  setIsNewBookingDrawerOpen(true);
+                }}
               />
             )}
 
             {parsed.officeView === 'fleet-management' && (
               <FleetView
                 vehicles={state.vehicles}
+                trips={state.trips}
+                fuelLogs={state.fuelLogs}
                 onOpenAddVehicle={() => setBottomSheet({ type: 'add-vehicle' })}
                 onSelectVehicle={(vehicleId) =>
                   setBottomSheet({ type: 'vehicle-detail', vehicleId })
@@ -1855,6 +2003,9 @@ export default function App() {
                 onOpenInvoicePreview={(invoiceId) =>
                   setBottomSheet({ type: 'invoice-preview', invoiceId })
                 }
+                onOpenRecordPayment={(invoiceId) =>
+                  setPayModalState({ open: true, invoiceId })
+                }
                 onPrintInvoicePdf={(inv) =>
                   printInvoiceReceiptPdf(inv, state.company)
                 }
@@ -1893,13 +2044,42 @@ export default function App() {
               />
             )}
           </div>
-        </main>
-      </div>
+        </Suspense>
+      </AarFleetShell>
 
-      <MobileBottomNav
-        currentView={parsed.officeView}
+      <NewBookingDrawer
+        open={isNewBookingDrawerOpen}
+        onClose={() => setIsNewBookingDrawerOpen(false)}
+        trips={state.trips}
+        vehicles={state.vehicles}
+        drivers={state.drivers}
+        hubs={state.hubs}
+        company={state.company}
+        prefill={drawerPrefill}
+        onCreateBooking={handleCreateBooking}
         onNavigateOffice={(path) => navigateRoute(path)}
-        onOpenSidebar={() => setIsMobileSidebarOpen(true)}
+      />
+
+      <RecordPaymentModal
+        open={payModalState.open}
+        initialInvoiceId={payModalState.invoiceId}
+        invoices={state.invoices}
+        onClose={() => setPayModalState({ open: false })}
+        onSavePayment={handleRecordInvoicePayment}
+      />
+
+      <GlobalSearchModal
+        open={isGlobalSearchOpen}
+        onClose={() => setIsGlobalSearchOpen(false)}
+        state={state}
+        role={currentUser.role}
+        onNavigateOffice={(path) => navigateRoute(path)}
+        onSelectVehicle={(vehicleId) =>
+          setBottomSheet({ type: 'vehicle-detail', vehicleId })
+        }
+        onSelectInvoice={(invoiceId) =>
+          setPayModalState({ open: true, invoiceId })
+        }
       />
 
       <BottomSheetModal
@@ -1918,14 +2098,10 @@ export default function App() {
       />
 
       {toastMessage && (
-        <div
-          role="status"
-          aria-live="polite"
-          className="fixed bottom-20 lg:bottom-6 right-6 z-50 px-gutter-lg py-gutter-sm rounded-md bg-light-inverse-surface dark:bg-dark-inverse-surface text-light-inverse-on-surface dark:text-dark-inverse-on-surface font-label text-label-md shadow-lg border border-light-outline/20"
-        >
+        <div role="status" aria-live="polite" className="af-toast">
           {toastMessage}
         </div>
       )}
-    </div>
+    </>
   );
 }

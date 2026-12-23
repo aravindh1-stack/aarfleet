@@ -531,19 +531,19 @@ CREATE POLICY "companies_select_own"
   ON public.companies
   FOR SELECT
   TO authenticated
-  USING (id = public.get_my_company_id());
+  USING (id = (select public.get_my_company_id()));
 
 CREATE POLICY "companies_update_admin"
   ON public.companies
   FOR UPDATE
   TO authenticated
   USING (
-    id = public.get_my_company_id()
-    AND public.get_my_role() = 'admin'
+    id = (select public.get_my_company_id())
+    AND (select public.get_my_role()) = 'admin'
   )
   WITH CHECK (
-    id = public.get_my_company_id()
-    AND public.get_my_role() = 'admin'
+    id = (select public.get_my_company_id())
+    AND (select public.get_my_role()) = 'admin'
   );
 
 -- 3.2 company_users
@@ -552,10 +552,10 @@ CREATE POLICY "company_users_select_own_or_office"
   FOR SELECT
   TO authenticated
   USING (
-    user_id = auth.uid()
+    user_id = (select auth.uid())
     OR (
-      company_id = public.get_my_company_id()
-      AND public.get_my_role() IN ('admin', 'dispatcher', 'accountant')
+      company_id = (select public.get_my_company_id())
+      AND (select public.get_my_role()) IN ('admin', 'dispatcher', 'accountant')
     )
   );
 
@@ -564,12 +564,12 @@ CREATE POLICY "company_users_manage_admin"
   FOR ALL
   TO authenticated
   USING (
-    company_id = public.get_my_company_id()
-    AND public.get_my_role() = 'admin'
+    company_id = (select public.get_my_company_id())
+    AND (select public.get_my_role()) = 'admin'
   )
   WITH CHECK (
-    company_id = public.get_my_company_id()
-    AND public.get_my_role() = 'admin'
+    company_id = (select public.get_my_company_id())
+    AND (select public.get_my_role()) = 'admin'
   );
 
 -- 3.3 vehicles
@@ -578,12 +578,12 @@ CREATE POLICY "vehicles_office_all"
   FOR ALL
   TO authenticated
   USING (
-    company_id = public.get_my_company_id()
-    AND public.get_my_role() IN ('admin', 'dispatcher', 'accountant')
+    company_id = (select public.get_my_company_id())
+    AND (select public.get_my_role()) IN ('admin', 'dispatcher', 'accountant')
   )
   WITH CHECK (
-    company_id = public.get_my_company_id()
-    AND public.get_my_role() IN ('admin', 'dispatcher', 'accountant')
+    company_id = (select public.get_my_company_id())
+    AND (select public.get_my_role()) IN ('admin', 'dispatcher', 'accountant')
   );
 
 CREATE POLICY "vehicles_driver_select_assigned"
@@ -591,19 +591,19 @@ CREATE POLICY "vehicles_driver_select_assigned"
   FOR SELECT
   TO authenticated
   USING (
-    company_id = public.get_my_company_id()
-    AND public.get_my_role() = 'driver'
+    company_id = (select public.get_my_company_id())
+    AND (select public.get_my_role()) = 'driver'
     AND (
       id IN (
         SELECT d.assigned_vehicle_id
         FROM public.drivers d
-        WHERE d.id = public.get_my_driver_id()
+        WHERE d.id = (select public.get_my_driver_id())
           AND d.assigned_vehicle_id IS NOT NULL
       )
       OR id IN (
         SELECT b.vehicle_id
         FROM public.bookings b
-        WHERE b.driver_id = public.get_my_driver_id()
+        WHERE b.driver_id = (select public.get_my_driver_id())
           AND b.vehicle_id IS NOT NULL
       )
     )
@@ -615,12 +615,12 @@ CREATE POLICY "drivers_office_all"
   FOR ALL
   TO authenticated
   USING (
-    company_id = public.get_my_company_id()
-    AND public.get_my_role() IN ('admin', 'dispatcher', 'accountant')
+    company_id = (select public.get_my_company_id())
+    AND (select public.get_my_role()) IN ('admin', 'dispatcher', 'accountant')
   )
   WITH CHECK (
-    company_id = public.get_my_company_id()
-    AND public.get_my_role() IN ('admin', 'dispatcher', 'accountant')
+    company_id = (select public.get_my_company_id())
+    AND (select public.get_my_role()) IN ('admin', 'dispatcher', 'accountant')
   );
 
 CREATE POLICY "drivers_driver_select_own"
@@ -628,9 +628,9 @@ CREATE POLICY "drivers_driver_select_own"
   FOR SELECT
   TO authenticated
   USING (
-    company_id = public.get_my_company_id()
-    AND public.get_my_role() = 'driver'
-    AND user_id = auth.uid()
+    company_id = (select public.get_my_company_id())
+    AND (select public.get_my_role()) = 'driver'
+    AND user_id = (select auth.uid())
   );
 
 -- 3.5 driver_attendance
@@ -639,12 +639,12 @@ CREATE POLICY "driver_attendance_office_all"
   FOR ALL
   TO authenticated
   USING (
-    company_id = public.get_my_company_id()
-    AND public.get_my_role() IN ('admin', 'dispatcher', 'accountant')
+    company_id = (select public.get_my_company_id())
+    AND (select public.get_my_role()) IN ('admin', 'dispatcher', 'accountant')
   )
   WITH CHECK (
-    company_id = public.get_my_company_id()
-    AND public.get_my_role() IN ('admin', 'dispatcher', 'accountant')
+    company_id = (select public.get_my_company_id())
+    AND (select public.get_my_role()) IN ('admin', 'dispatcher', 'accountant')
   );
 
 CREATE POLICY "driver_attendance_driver_select_own"
@@ -652,9 +652,9 @@ CREATE POLICY "driver_attendance_driver_select_own"
   FOR SELECT
   TO authenticated
   USING (
-    company_id = public.get_my_company_id()
-    AND public.get_my_role() = 'driver'
-    AND driver_id = public.get_my_driver_id()
+    company_id = (select public.get_my_company_id())
+    AND (select public.get_my_role()) = 'driver'
+    AND driver_id = (select public.get_my_driver_id())
   );
 
 CREATE POLICY "driver_attendance_driver_insert_own"
@@ -662,9 +662,9 @@ CREATE POLICY "driver_attendance_driver_insert_own"
   FOR INSERT
   TO authenticated
   WITH CHECK (
-    company_id = public.get_my_company_id()
-    AND public.get_my_role() = 'driver'
-    AND driver_id = public.get_my_driver_id()
+    company_id = (select public.get_my_company_id())
+    AND (select public.get_my_role()) = 'driver'
+    AND driver_id = (select public.get_my_driver_id())
   );
 
 -- 3.6 leads
@@ -673,12 +673,12 @@ CREATE POLICY "leads_office_all"
   FOR ALL
   TO authenticated
   USING (
-    company_id = public.get_my_company_id()
-    AND public.get_my_role() IN ('admin', 'dispatcher', 'accountant')
+    company_id = (select public.get_my_company_id())
+    AND (select public.get_my_role()) IN ('admin', 'dispatcher', 'accountant')
   )
   WITH CHECK (
-    company_id = public.get_my_company_id()
-    AND public.get_my_role() IN ('admin', 'dispatcher', 'accountant')
+    company_id = (select public.get_my_company_id())
+    AND (select public.get_my_role()) IN ('admin', 'dispatcher', 'accountant')
   );
 
 -- 3.7 bookings
@@ -687,12 +687,12 @@ CREATE POLICY "bookings_office_all"
   FOR ALL
   TO authenticated
   USING (
-    company_id = public.get_my_company_id()
-    AND public.get_my_role() IN ('admin', 'dispatcher', 'accountant')
+    company_id = (select public.get_my_company_id())
+    AND (select public.get_my_role()) IN ('admin', 'dispatcher', 'accountant')
   )
   WITH CHECK (
-    company_id = public.get_my_company_id()
-    AND public.get_my_role() IN ('admin', 'dispatcher', 'accountant')
+    company_id = (select public.get_my_company_id())
+    AND (select public.get_my_role()) IN ('admin', 'dispatcher', 'accountant')
   );
 
 CREATE POLICY "bookings_driver_select_own"
@@ -700,9 +700,9 @@ CREATE POLICY "bookings_driver_select_own"
   FOR SELECT
   TO authenticated
   USING (
-    company_id = public.get_my_company_id()
-    AND public.get_my_role() = 'driver'
-    AND driver_id = public.get_my_driver_id()
+    company_id = (select public.get_my_company_id())
+    AND (select public.get_my_role()) = 'driver'
+    AND driver_id = (select public.get_my_driver_id())
   );
 
 CREATE POLICY "bookings_driver_update_own"
@@ -710,14 +710,14 @@ CREATE POLICY "bookings_driver_update_own"
   FOR UPDATE
   TO authenticated
   USING (
-    company_id = public.get_my_company_id()
-    AND public.get_my_role() = 'driver'
-    AND driver_id = public.get_my_driver_id()
+    company_id = (select public.get_my_company_id())
+    AND (select public.get_my_role()) = 'driver'
+    AND driver_id = (select public.get_my_driver_id())
   )
   WITH CHECK (
-    company_id = public.get_my_company_id()
-    AND public.get_my_role() = 'driver'
-    AND driver_id = public.get_my_driver_id()
+    company_id = (select public.get_my_company_id())
+    AND (select public.get_my_role()) = 'driver'
+    AND driver_id = (select public.get_my_driver_id())
   );
 
 -- 3.8 duty_logs
@@ -726,12 +726,12 @@ CREATE POLICY "duty_logs_office_all"
   FOR ALL
   TO authenticated
   USING (
-    company_id = public.get_my_company_id()
-    AND public.get_my_role() IN ('admin', 'dispatcher', 'accountant')
+    company_id = (select public.get_my_company_id())
+    AND (select public.get_my_role()) IN ('admin', 'dispatcher', 'accountant')
   )
   WITH CHECK (
-    company_id = public.get_my_company_id()
-    AND public.get_my_role() IN ('admin', 'dispatcher', 'accountant')
+    company_id = (select public.get_my_company_id())
+    AND (select public.get_my_role()) IN ('admin', 'dispatcher', 'accountant')
   );
 
 CREATE POLICY "duty_logs_driver_select_own"
@@ -739,9 +739,9 @@ CREATE POLICY "duty_logs_driver_select_own"
   FOR SELECT
   TO authenticated
   USING (
-    company_id = public.get_my_company_id()
-    AND public.get_my_role() = 'driver'
-    AND driver_id = public.get_my_driver_id()
+    company_id = (select public.get_my_company_id())
+    AND (select public.get_my_role()) = 'driver'
+    AND driver_id = (select public.get_my_driver_id())
   );
 
 CREATE POLICY "duty_logs_driver_insert_own"
@@ -749,9 +749,9 @@ CREATE POLICY "duty_logs_driver_insert_own"
   FOR INSERT
   TO authenticated
   WITH CHECK (
-    company_id = public.get_my_company_id()
-    AND public.get_my_role() = 'driver'
-    AND driver_id = public.get_my_driver_id()
+    company_id = (select public.get_my_company_id())
+    AND (select public.get_my_role()) = 'driver'
+    AND driver_id = (select public.get_my_driver_id())
   );
 
 -- 3.9 fuel_logs
@@ -760,12 +760,12 @@ CREATE POLICY "fuel_logs_office_all"
   FOR ALL
   TO authenticated
   USING (
-    company_id = public.get_my_company_id()
-    AND public.get_my_role() IN ('admin', 'dispatcher', 'accountant')
+    company_id = (select public.get_my_company_id())
+    AND (select public.get_my_role()) IN ('admin', 'dispatcher', 'accountant')
   )
   WITH CHECK (
-    company_id = public.get_my_company_id()
-    AND public.get_my_role() IN ('admin', 'dispatcher', 'accountant')
+    company_id = (select public.get_my_company_id())
+    AND (select public.get_my_role()) IN ('admin', 'dispatcher', 'accountant')
   );
 
 CREATE POLICY "fuel_logs_driver_select_own"
@@ -773,9 +773,9 @@ CREATE POLICY "fuel_logs_driver_select_own"
   FOR SELECT
   TO authenticated
   USING (
-    company_id = public.get_my_company_id()
-    AND public.get_my_role() = 'driver'
-    AND driver_id = public.get_my_driver_id()
+    company_id = (select public.get_my_company_id())
+    AND (select public.get_my_role()) = 'driver'
+    AND driver_id = (select public.get_my_driver_id())
   );
 
 CREATE POLICY "fuel_logs_driver_insert_own"
@@ -783,9 +783,9 @@ CREATE POLICY "fuel_logs_driver_insert_own"
   FOR INSERT
   TO authenticated
   WITH CHECK (
-    company_id = public.get_my_company_id()
-    AND public.get_my_role() = 'driver'
-    AND driver_id = public.get_my_driver_id()
+    company_id = (select public.get_my_company_id())
+    AND (select public.get_my_role()) = 'driver'
+    AND driver_id = (select public.get_my_driver_id())
   );
 
 -- 3.10 invoices
@@ -794,12 +794,12 @@ CREATE POLICY "invoices_office_all"
   FOR ALL
   TO authenticated
   USING (
-    company_id = public.get_my_company_id()
-    AND public.get_my_role() IN ('admin', 'dispatcher', 'accountant')
+    company_id = (select public.get_my_company_id())
+    AND (select public.get_my_role()) IN ('admin', 'dispatcher', 'accountant')
   )
   WITH CHECK (
-    company_id = public.get_my_company_id()
-    AND public.get_my_role() IN ('admin', 'dispatcher', 'accountant')
+    company_id = (select public.get_my_company_id())
+    AND (select public.get_my_role()) IN ('admin', 'dispatcher', 'accountant')
   );
 
 -- 3.11 integrations
@@ -808,12 +808,12 @@ CREATE POLICY "integrations_office_all"
   FOR ALL
   TO authenticated
   USING (
-    company_id = public.get_my_company_id()
-    AND public.get_my_role() IN ('admin', 'dispatcher', 'accountant')
+    company_id = (select public.get_my_company_id())
+    AND (select public.get_my_role()) IN ('admin', 'dispatcher', 'accountant')
   )
   WITH CHECK (
-    company_id = public.get_my_company_id()
-    AND public.get_my_role() IN ('admin', 'dispatcher', 'accountant')
+    company_id = (select public.get_my_company_id())
+    AND (select public.get_my_role()) IN ('admin', 'dispatcher', 'accountant')
   );
 
 -- 3.12 platform_admins
@@ -821,7 +821,7 @@ CREATE POLICY "platform_admins_select_own"
   ON public.platform_admins
   FOR SELECT
   TO authenticated
-  USING (user_id = auth.uid());
+  USING (user_id = (select auth.uid()));
 
 -- 3.13 company_onboarding_requests
 CREATE POLICY "onboarding_select_own_or_admin"
@@ -829,35 +829,35 @@ CREATE POLICY "onboarding_select_own_or_admin"
   FOR SELECT
   TO authenticated
   USING (
-    owner_user_id = auth.uid()
-    OR public.is_platform_admin()
+    owner_user_id = (select auth.uid())
+    OR (select public.is_platform_admin())
   );
 
 CREATE POLICY "onboarding_insert_own"
   ON public.company_onboarding_requests
   FOR INSERT
   TO authenticated
-  WITH CHECK (owner_user_id = auth.uid());
+  WITH CHECK (owner_user_id = (select auth.uid()));
 
 CREATE POLICY "onboarding_update_admin"
   ON public.company_onboarding_requests
   FOR UPDATE
   TO authenticated
-  USING (public.is_platform_admin())
-  WITH CHECK (public.is_platform_admin());
+  USING ((select public.is_platform_admin()))
+  WITH CHECK ((select public.is_platform_admin()));
 
 -- 3.14 platform_audit_logs (Super Admin read/insert only)
 CREATE POLICY "audit_logs_super_admin_select"
   ON public.platform_audit_logs
   FOR SELECT
   TO authenticated
-  USING (public.is_platform_admin());
+  USING ((select public.is_platform_admin()));
 
 CREATE POLICY "audit_logs_super_admin_insert"
   ON public.platform_audit_logs
   FOR INSERT
   TO authenticated
-  WITH CHECK (public.is_platform_admin());
+  WITH CHECK ((select public.is_platform_admin()));
 
 -- 3.15 hubs
 CREATE POLICY "hubs_office_all"
@@ -865,19 +865,19 @@ CREATE POLICY "hubs_office_all"
   FOR ALL
   TO authenticated
   USING (
-    company_id = public.get_my_company_id()
-    AND public.get_my_role() IN ('admin', 'dispatcher', 'accountant')
+    company_id = (select public.get_my_company_id())
+    AND (select public.get_my_role()) IN ('admin', 'dispatcher', 'accountant')
   )
   WITH CHECK (
-    company_id = public.get_my_company_id()
-    AND public.get_my_role() IN ('admin', 'dispatcher', 'accountant')
+    company_id = (select public.get_my_company_id())
+    AND (select public.get_my_role()) IN ('admin', 'dispatcher', 'accountant')
   );
 
 CREATE POLICY "hubs_driver_select"
   ON public.hubs
   FOR SELECT
   TO authenticated
-  USING (company_id = public.get_my_company_id());
+  USING (company_id = (select public.get_my_company_id()));
 
 -- =============================================================================
 -- 4. PERFORMANCE INDEXES
@@ -953,3 +953,73 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO authentic
 GRANT ALL ON ALL TABLES IN SCHEMA public TO service_role;
 GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO authenticated, service_role;
 GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA public TO authenticated, service_role;
+
+
+-- =============================================================================
+-- 6. COMPOSITE PERFORMANCE INDEXES & DASHBOARD KPI RPC
+-- =============================================================================
+CREATE INDEX IF NOT EXISTS idx_vehicles_company_status ON public.vehicles (company_id, status);
+CREATE INDEX IF NOT EXISTS idx_vehicles_company_created ON public.vehicles (company_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_drivers_company_status ON public.drivers (company_id, account_status);
+CREATE INDEX IF NOT EXISTS idx_drivers_company_created ON public.drivers (company_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_driver_attendance_company_date ON public.driver_attendance (company_id, date DESC);
+CREATE INDEX IF NOT EXISTS idx_leads_company_stage_created ON public.leads (company_id, stage, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_bookings_company_status_created ON public.bookings (company_id, dispatch_status, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_bookings_company_start_date ON public.bookings (company_id, trip_start_date DESC);
+CREATE INDEX IF NOT EXISTS idx_duty_logs_company_logged_at ON public.duty_logs (company_id, logged_at DESC);
+CREATE INDEX IF NOT EXISTS idx_fuel_logs_company_filled_at ON public.fuel_logs (company_id, filled_at DESC);
+CREATE INDEX IF NOT EXISTS idx_invoices_company_status_issued ON public.invoices (company_id, payment_status, issued_at DESC);
+CREATE INDEX IF NOT EXISTS idx_hubs_company_created ON public.hubs (company_id, created_at DESC);
+
+CREATE OR REPLACE FUNCTION public.get_dashboard_kpis(
+  p_company_id UUID DEFAULT NULL
+)
+RETURNS JSONB
+LANGUAGE plpgsql
+STABLE
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_company_id UUID := COALESCE(p_company_id, (SELECT public.get_my_company_id()));
+  v_result JSONB;
+BEGIN
+  IF v_company_id IS NULL THEN
+    RAISE EXCEPTION 'Workspace not resolved';
+  END IF;
+
+  IF v_company_id <> (SELECT public.get_my_company_id())
+     AND NOT (SELECT public.is_platform_admin()) THEN
+    RAISE EXCEPTION 'Unauthorized workspace access';
+  END IF;
+
+  SELECT jsonb_build_object(
+    'total_vehicles', (SELECT COUNT(*) FROM public.vehicles v WHERE v.company_id = v_company_id),
+    'active_vehicles', (SELECT COUNT(*) FROM public.vehicles v WHERE v.company_id = v_company_id AND v.status NOT IN ('grounded', 'maintenance')),
+    'grounded_vehicles', (SELECT COUNT(*) FROM public.vehicles v WHERE v.company_id = v_company_id AND v.status IN ('grounded', 'maintenance')),
+    'active_trips', (SELECT COUNT(*) FROM public.bookings b WHERE b.company_id = v_company_id AND b.dispatch_status <> 'delivered'),
+    'delivered_trips', (SELECT COUNT(*) FROM public.bookings b WHERE b.company_id = v_company_id AND b.dispatch_status = 'delivered'),
+    'total_leads', (SELECT COUNT(*) FROM public.leads l WHERE l.company_id = v_company_id),
+    'open_leads', (SELECT COUNT(*) FROM public.leads l WHERE l.company_id = v_company_id AND l.stage <> 'converted'),
+    'pipeline_value', COALESCE((SELECT SUM(l.estimated_value) FROM public.leads l WHERE l.company_id = v_company_id AND l.stage <> 'converted'), 0),
+    'total_revenue', COALESCE((SELECT SUM(i.total_amount) FROM public.invoices i WHERE i.company_id = v_company_id), 0),
+    'collected_revenue', COALESCE((SELECT SUM(i.paid_amount) FROM public.invoices i WHERE i.company_id = v_company_id), 0),
+    'pending_receivables', COALESCE((SELECT SUM(GREATEST(0, i.total_amount - i.paid_amount)) FROM public.invoices i WHERE i.company_id = v_company_id AND i.payment_status <> 'paid'), 0),
+    'overdue_invoices', (SELECT COUNT(*) FROM public.invoices i WHERE i.company_id = v_company_id AND i.payment_status = 'overdue'),
+    'expiring_vehicles', (
+      SELECT COUNT(*) FROM public.vehicles v
+      WHERE v.company_id = v_company_id
+        AND (
+          v.fc_expiry <= CURRENT_DATE + INTERVAL '15 days'
+          OR v.permit_expiry <= CURRENT_DATE + INTERVAL '15 days'
+          OR v.insurance_expiry <= CURRENT_DATE + INTERVAL '15 days'
+        )
+    )
+  ) INTO v_result;
+
+  RETURN v_result;
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.get_dashboard_kpis(UUID) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.get_dashboard_kpis(UUID) TO authenticated;

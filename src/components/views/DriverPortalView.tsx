@@ -1,6 +1,45 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
+import {
+  Camera,
+  Check,
+  CloudOff,
+  Fuel,
+  Home,
+  LogOut,
+  Moon,
+  Phone,
+  Receipt,
+  RefreshCw,
+  Route,
+  Sun,
+  Truck,
+} from 'lucide-react';
 import { BrandLogo } from '../BrandLogo';
 import { formatINR, formatKm } from '../../data/initialData';
+import {
+  enqueueDriverAction,
+  flushDriverQueue,
+  getDriverQueue,
+} from '../../utils/driverOfflineQueue';
+import {
+  compressImageFile,
+  uploadPodPhotoToStorage,
+} from '../../utils/podStorage';
+import {
+  Badge,
+  Button,
+  Card,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+  EmptyState,
+  Input,
+  Modal,
+  Toast,
+  cn,
+  getStatusBadgeVariant,
+} from '../ui';
 import type {
   AttendanceRecord,
   AuthUser,
@@ -26,15 +65,15 @@ interface DriverPortalViewProps {
   onToggleTheme: () => void;
   onNavigateDriver: (route: DriverPortalRoute) => void;
   onLogout: () => void;
-  onPunchAttendance: (driverId: string, action: 'in' | 'out') => void;
-  onAdvanceTripStep: (tripId: string, nextStep: DriverTripStep) => void;
+  onPunchAttendance: (driverId: string, action: 'in' | 'out') => Promise<void> | void;
+  onAdvanceTripStep: (tripId: string, nextStep: DriverTripStep) => Promise<void> | void;
   onSubmitDriverOdometer: (payload: {
     driverId: string;
     vehicleReg: string;
     startKm: number;
     endKm: number;
     photoDataUrl?: string;
-  }) => void;
+  }) => Promise<void> | void;
   onSubmitDriverFuel: (payload: {
     driverId: string;
     vehicleReg: string;
@@ -43,24 +82,44 @@ interface DriverPortalViewProps {
     odometerKm: number;
     stationName: string;
     receiptPhotoUrl?: string;
-  }) => void;
+  }) => Promise<void> | void;
 }
 
-const DRIVER_TRIP_STEPS: DriverTripStep[] = [
-  'Loading',
-  'Accepted',
-  'En Route',
-  'Reached',
-  'Delivered',
+/**
+ * Simplified 3-stage stepper for drivers on weak networks:
+ * 1. Trip Start (Loading -> Accepted)
+ * 2. En Route   (Accepted -> En Route / Reached)
+ * 3. Delivered  (En Route / Reached -> Delivered + POD photo)
+ */
+const SIMPLE_STAGES: Array<{
+  id: 'start' | 'enroute' | 'delivered';
+  label: string;
+  targetStep: DriverTripStep;
+}> = [
+  { id: 'start', label: 'Trip Start', targetStep: 'Accepted' },
+  { id: 'enroute', label: 'En Route', targetStep: 'En Route' },
+  { id: 'delivered', label: 'Delivered', targetStep: 'Delivered' },
 ];
 
-const DRIVER_STEP_LABELS: Record<DriverTripStep, string> = {
-  Loading: 'Loading',
-  Accepted: 'Dispatched',
-  'En Route': 'En Route',
-  Reached: 'Reached',
-  Delivered: 'Delivered',
-};
+function getSimpleStageIndex(step: DriverTripStep): number {
+  if (step === 'Loading') return -1;
+  if (step === 'Accepted') return 0;
+  if (step === 'En Route' || step === 'Reached') return 1;
+  return 2; // Delivered
+}
+
+function getNextSimpleAction(
+  step: DriverTripStep
+): { label: string; targetStep: DriverTripStep } | null {
+  if (step === 'Loading') return { label: 'Start Trip', targetStep: 'Accepted' };
+  if (step === 'Accepted') return { label: 'Mark En Route', targetStep: 'En Route' };
+  if (step === 'En Route' || step === 'Reached') {
+    return { label: 'Complete Delivery', targetStep: 'Delivered' };
+  }
+  return null;
+}
+
+const BIG_NUMERIC_CLASS = 'min-h-[52px] text-lg font-semibold tabular-nums';
 
 export const DriverPortalView: React.FC<DriverPortalViewProps> = ({
   route,
@@ -83,7 +142,25 @@ export const DriverPortalView: React.FC<DriverPortalViewProps> = ({
     driverTrips.find((t) => t.driverStep !== 'Delivered') || driverTrips[0];
   const latestDuty = driverDutyLogs[0];
 
-  // Start / End Odometer popup tied to Load lifecycle
+  const [isOnline, setIsOnline] = useState<boolean>(
+    typeof navigator !== 'undefined' ? navigator.onLine : true
+  );
+  const [queuedCount, setQueuedCount] = useState<number>(() =>
+    getDriverQueue().length
+  );
+  const [isSyncingQueue, setIsSyncingQueue] = useState(false);
+  const [localNotice, setLocalNotice] = useState<{
+    variant: 'success' | 'warning' | 'info' | 'error';
+    title: string;
+    description?: string;
+  } | null>(null);
+
+  // Optimistic local trip step overrides while updates are queued offline
+  const [optimisticSteps, setOptimisticSteps] = useState<
+    Record<string, DriverTripStep>
+  >({});
+
+  // Start / Delivery modal state
   const [tripOdoPrompt, setTripOdoPrompt] = useState<{
     trip: BookingTrip;
     nextStep: DriverTripStep;
@@ -93,91 +170,191 @@ export const DriverPortalView: React.FC<DriverPortalViewProps> = ({
   const [promptFuelRange, setPromptFuelRange] = useState('');
   const [podReceiverName, setPodReceiverName] = useState('');
   const [podReceiverPhone, setPodReceiverPhone] = useState('');
-  const [podPhotoPreview, setPodPhotoPreview] = useState<string | undefined>(undefined);
-  const [isUpdatingStep, setIsUpdatingStep] = useState(false);
-  const [isOnline, setIsOnline] = useState<boolean>(
-    typeof navigator !== 'undefined' ? navigator.onLine : true
+  const [podPhotoPreview, setPodPhotoPreview] = useState<string | undefined>(
+    undefined
   );
+  const [podPhotoBlob, setPodPhotoBlob] = useState<Blob | null>(null);
+  const [podCompressInfo, setPodCompressInfo] = useState<string>('');
+  const [isCompressingPod, setIsCompressingPod] = useState(false);
+  const [isUpdatingStep, setIsUpdatingStep] = useState(false);
 
-  React.useEffect(() => {
-    const handleOnline = () => setIsOnline(true);
-    const handleOffline = () => setIsOnline(false);
-    window.addEventListener('online', handleOnline);
-    window.addEventListener('offline', handleOffline);
-    return () => {
-      window.removeEventListener('online', handleOnline);
-      window.removeEventListener('offline', handleOffline);
-    };
-  }, []);
-
-  // En-route fuel fill popup tied directly to active load
-  const [enRouteFuelTrip, setEnRouteFuelTrip] = useState<BookingTrip | null>(null);
+  // En-route fuel fill modal state
+  const [enRouteFuelTrip, setEnRouteFuelTrip] = useState<BookingTrip | null>(
+    null
+  );
   const [erLiters, setErLiters] = useState('');
   const [erCost, setErCost] = useState('');
   const [erStation, setErStation] = useState('');
   const [isSavingErFuel, setIsSavingErFuel] = useState(false);
 
+  // Dedicated route form state (/driver/odometer, /driver/fuel)
+  const [startKm, setStartKm] = useState(String(latestDuty?.startKm ?? 0));
+  const [endKm, setEndKm] = useState(String(latestDuty?.endKm ?? 0));
+  const [odoPhotoPreview, setOdoPhotoPreview] = useState<string | undefined>(
+    undefined
+  );
+  const [odoPhotoInfo, setOdoPhotoInfo] = useState('');
+
+  const [fuelLiters, setFuelLiters] = useState('');
+  const [fuelCost, setFuelCost] = useState('');
+  const [fuelOdo, setFuelOdo] = useState(String(latestDuty?.endKm ?? 0));
+  const [stationName, setStationName] = useState('');
+  const [fuelReceiptPreview, setFuelReceiptPreview] = useState<
+    string | undefined
+  >(undefined);
+  const [fuelReceiptBlob, setFuelReceiptBlob] = useState<Blob | null>(null);
+  const [fuelReceiptInfo, setFuelReceiptInfo] = useState('');
+
+  useEffect(() => {
+    if (latestDuty) {
+      setStartKm(String(latestDuty.startKm));
+      setEndKm(String(latestDuty.endKm));
+      setFuelOdo(String(latestDuty.endKm));
+    }
+  }, [latestDuty]);
+
+  const syncPendingQueue = useCallback(async () => {
+    if (isSyncingQueue || getDriverQueue().length === 0) return;
+    if (typeof navigator !== 'undefined' && !navigator.onLine) return;
+
+    setIsSyncingQueue(true);
+    try {
+      const result = await flushDriverQueue({
+        onAdvanceTripStep,
+        onSubmitDriverOdometer,
+        onSubmitDriverFuel,
+        onPunchAttendance,
+      });
+      setQueuedCount(result.remainingCount);
+      if (result.syncedCount > 0) {
+        setOptimisticSteps({});
+        setLocalNotice({
+          variant: 'success',
+          title: `Synced ${result.syncedCount} queued update${
+            result.syncedCount === 1 ? '' : 's'
+          }`,
+          description:
+            result.remainingCount > 0
+              ? `${result.remainingCount} item(s) still waiting for signal.`
+              : 'All offline updates are now synced with the office.',
+        });
+      }
+    } finally {
+      setIsSyncingQueue(false);
+    }
+  }, [
+    isSyncingQueue,
+    onAdvanceTripStep,
+    onSubmitDriverOdometer,
+    onSubmitDriverFuel,
+    onPunchAttendance,
+  ]);
+
+  useEffect(() => {
+    const handleOnline = () => {
+      setIsOnline(true);
+      void syncPendingQueue();
+    };
+    const handleOffline = () => setIsOnline(false);
+
+    window.addEventListener('online', handleOnline);
+    window.addEventListener('offline', handleOffline);
+
+    if (navigator.onLine && getDriverQueue().length > 0) {
+      void syncPendingQueue();
+    }
+
+    return () => {
+      window.removeEventListener('online', handleOnline);
+      window.removeEventListener('offline', handleOffline);
+    };
+  }, [syncPendingQueue]);
+
+  // Helper that sends immediately when online, or queues locally with "Saved, will sync"
+  const runOrQueue = async (
+    action: Parameters<typeof enqueueDriverAction>[0],
+    exec: () => Promise<void> | void
+  ): Promise<'synced' | 'queued'> => {
+    if (!isOnline) {
+      enqueueDriverAction(action);
+      setQueuedCount(getDriverQueue().length);
+      setLocalNotice({
+        variant: 'warning',
+        title: 'Saved, will sync',
+        description:
+          'No network right now. Your update is safely stored on this phone and will sync automatically when back online.',
+      });
+      return 'queued';
+    }
+
+    try {
+      await exec();
+      return 'synced';
+    } catch {
+      enqueueDriverAction(action);
+      setQueuedCount(getDriverQueue().length);
+      setLocalNotice({
+        variant: 'warning',
+        title: 'Saved, will sync',
+        description:
+          'Weak connection detected. Your update was queued locally and will retry automatically.',
+      });
+      return 'queued';
+    }
+  };
+
+  const handleCompressedPhoto = async (
+    file: File | undefined,
+    setPreview: (url: string | undefined) => void,
+    setBlob: ((blob: Blob | null) => void) | null,
+    setInfo: (text: string) => void,
+    setLoading?: (val: boolean) => void
+  ) => {
+    if (!file) return;
+    setLoading?.(true);
+    try {
+      const compressed = await compressImageFile(file, 1280, 0.72);
+      setPreview(compressed.dataUrl);
+      setBlob?.(compressed.blob);
+      setInfo(
+        `Compressed: ${compressed.compressedKb} KB (was ${compressed.originalKb} KB)`
+      );
+    } catch {
+      setInfo('Could not compress image. Please try again.');
+    } finally {
+      setLoading?.(false);
+    }
+  };
+
   const handleRequestTripStep = (trip: BookingTrip, nextStep: DriverTripStep) => {
     if (nextStep === 'Accepted') {
-      const lastEnd = driverDutyLogs.find((d) => d.vehicleReg === trip.vehicleReg)?.endKm;
+      const lastEnd = driverDutyLogs.find(
+        (d) => d.vehicleReg === trip.vehicleReg
+      )?.endKm;
       setPromptOdoKm(lastEnd ? String(lastEnd) : '');
       setPromptFuelRange('');
       setTripOdoPrompt({ trip, nextStep, mode: 'start' });
       return;
     }
     if (nextStep === 'Delivered') {
-      const lastDuty = driverDutyLogs.find((d) => d.vehicleReg === trip.vehicleReg);
+      const lastDuty = driverDutyLogs.find(
+        (d) => d.vehicleReg === trip.vehicleReg
+      );
       setPromptOdoKm(lastDuty ? String(lastDuty.endKm) : '');
       setPromptFuelRange('');
       setPodReceiverName('');
       setPodReceiverPhone('');
       setPodPhotoPreview(undefined);
+      setPodPhotoBlob(null);
+      setPodCompressInfo('');
       setTripOdoPrompt({ trip, nextStep, mode: 'end' });
       return;
     }
-    onAdvanceTripStep(trip.id, nextStep);
-  };
-
-  // Odometer form state
-  const [startKm, setStartKm] = useState(String(latestDuty?.startKm ?? 142310));
-  const [endKm, setEndKm] = useState(String((latestDuty?.endKm ?? 142818) + 25));
-  const [odoPhotoPreview, setOdoPhotoPreview] = useState<string | undefined>(
-    undefined
-  );
-  const [odoPhotoName, setOdoPhotoName] = useState<string>('');
-
-  // Fuel form state
-  const [fuelLiters, setFuelLiters] = useState('95');
-  const [fuelCost, setFuelCost] = useState('8978');
-  const [fuelOdo, setFuelOdo] = useState(String((latestDuty?.endKm ?? 142818) + 25));
-  const [stationName, setStationName] = useState('Ulundurpet HPCL Highway');
-  const [fuelReceiptPreview, setFuelReceiptPreview] = useState<string | undefined>(
-    undefined
-  );
-  const [fuelReceiptName, setFuelReceiptName] = useState<string>('');
-
-  useEffect(() => {
-    if (latestDuty) {
-      setStartKm(String(latestDuty.startKm));
-      setEndKm(String(latestDuty.endKm + 25));
-      setFuelOdo(String(latestDuty.endKm + 25));
-    }
-  }, [latestDuty]);
-
-  const handlePhotoUpload = (
-    file: File | undefined,
-    setUrl: (url: string | undefined) => void,
-    setName: (name: string) => void
-  ) => {
-    if (!file) return;
-    setName(file.name);
-    const reader = new FileReader();
-    reader.onload = () => {
-      if (typeof reader.result === 'string') {
-        setUrl(reader.result);
-      }
-    };
-    reader.readAsDataURL(file);
+    setOptimisticSteps((prev) => ({ ...prev, [trip.id]: nextStep }));
+    void runOrQueue(
+      { kind: 'trip-step', payload: { tripId: trip.id, nextStep } },
+      () => onAdvanceTripStep(trip.id, nextStep)
+    );
   };
 
   const isCheckedIn =
@@ -194,30 +371,38 @@ export const DriverPortalView: React.FC<DriverPortalViewProps> = ({
     Number(endKm || 0) - Number(startKm || 0)
   );
 
-  const navItems: { path: DriverPortalRoute; icon: string; label: string }[] = [
-    { path: '/driver/home', icon: 'home', label: 'Home' },
-    { path: '/driver/trips', icon: 'route', label: 'Trips' },
-    { path: '/driver/bills', icon: 'receipt_long', label: 'Bills' },
+  const navItems: Array<{
+    path: DriverPortalRoute;
+    icon: React.ReactNode;
+    label: string;
+  }> = [
+    { path: '/driver/home', icon: <Home className="h-5 w-5" />, label: 'Home' },
+    { path: '/driver/trips', icon: <Route className="h-5 w-5" />, label: 'Trips' },
+    {
+      path: '/driver/bills',
+      icon: <Receipt className="h-5 w-5" />,
+      label: 'Bills',
+    },
   ];
 
   return (
-    <div className="min-h-screen flex flex-col lg:flex-row bg-light-background dark:bg-dark-background text-light-on-background dark:text-dark-on-background">
-      {/* Desktop Sticky Sidebar */}
-      <aside className="hidden lg:flex lg:sticky top-0 left-0 h-screen w-64 shrink-0 bg-light-surface-container-lowest/95 dark:bg-dark-surface-container-low/95 backdrop-blur-md border-r border-light-outline-variant dark:border-dark-outline-variant flex-col justify-between">
-        <div className="p-gutter-lg flex flex-col gap-gutter-lg">
-          <div className="flex items-center gap-2.5 px-gutter-xs">
+    <div className="min-h-screen flex flex-col lg:flex-row bg-neutral-50 dark:bg-neutral-950 text-neutral-900 dark:text-neutral-100 font-sans">
+      {/* Desktop Sidebar */}
+      <aside className="hidden lg:flex lg:sticky top-0 left-0 h-screen w-64 shrink-0 bg-white dark:bg-neutral-900 border-r border-neutral-200 dark:border-neutral-800 flex-col justify-between p-4">
+        <div className="space-y-5">
+          <div className="flex items-center gap-2.5 px-1">
             <BrandLogo className="h-8 w-auto object-contain shrink-0" />
             <div className="min-w-0">
-              <p className="font-headline font-bold text-title-md leading-tight truncate">
+              <p className="font-bold text-base leading-tight truncate">
                 AarFleet
               </p>
-              <p className="font-label text-[10px] uppercase tracking-wider text-light-on-surface-variant dark:text-dark-on-surface-variant">
+              <p className="text-[10px] font-semibold uppercase tracking-wider text-neutral-500 dark:text-neutral-400">
                 Driver Portal
               </p>
             </div>
           </div>
 
-          <nav aria-label="Driver Desktop Navigation" className="flex flex-col gap-1.5">
+          <nav aria-label="Driver Desktop Navigation" className="space-y-1">
             {navItems.map((item) => {
               const active = route === item.path;
               return (
@@ -225,1035 +410,1023 @@ export const DriverPortalView: React.FC<DriverPortalViewProps> = ({
                   key={item.path}
                   type="button"
                   onClick={() => onNavigateDriver(item.path)}
-                  className={`w-full flex items-center gap-gutter-md px-gutter-md py-gutter-sm rounded-md font-label text-label-lg text-left transition-colors ${
+                  className={cn(
+                    'w-full flex items-center gap-3 px-3 min-h-[44px] rounded-ds text-sm font-semibold transition-colors cursor-pointer',
                     active
-                      ? 'bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary'
-                      : 'text-light-on-surface-variant dark:text-dark-on-surface-variant hover:bg-light-surface-container dark:hover:bg-dark-surface-container'
-                  }`}
+                      ? 'bg-primary-600 text-white dark:bg-primary-500 dark:text-neutral-950'
+                      : 'text-neutral-700 dark:text-neutral-300 hover:bg-neutral-100 dark:hover:bg-neutral-800'
+                  )}
                 >
-                  <span className="material-symbols-outlined text-[20px] shrink-0" aria-hidden="true">
-                    {item.icon}
-                  </span>
-                  <span className="truncate">{item.label}</span>
+                  {item.icon}
+                  <span>{item.label}</span>
                 </button>
               );
             })}
           </nav>
         </div>
 
-        <div className="px-gutter-lg py-gutter-md border-t border-light-outline-variant dark:border-dark-outline-variant flex flex-col gap-gutter-xs">
-          <p className="font-title text-title-sm truncate">{driver.name}</p>
-          <p className="font-mono text-[11px] text-light-on-surface-variant dark:text-dark-on-surface-variant truncate">
+        <div className="pt-3 border-t border-neutral-200 dark:border-neutral-800 space-y-1">
+          <p className="text-sm font-semibold truncate">{driver.name}</p>
+          <p className="font-mono text-xs text-neutral-500 dark:text-neutral-400 truncate">
             {driver.username} · {driver.assignedVehicle}
-          </p>
-          <p className="font-mono text-[10px] text-light-on-surface-variant/70 dark:text-dark-on-surface-variant/70 pt-1">
-            AarGa Hub. · v0.0.1
           </p>
         </div>
       </aside>
 
       <div className="flex-1 flex flex-col min-w-0">
-        {/* Responsive Sticky Top Header */}
-        <header className="sticky top-0 z-30 h-16 bg-light-surface-container-lowest/90 dark:bg-dark-surface-container-low/90 backdrop-blur-md border-b border-light-outline-variant dark:border-dark-outline-variant px-gutter-lg lg:px-gutter-xl flex items-center justify-between gap-gutter-sm">
-          <div className="flex items-center gap-gutter-sm min-w-0">
+        {/* Lightweight Sticky Top Header */}
+        <header className="sticky top-0 z-30 h-16 bg-white/95 dark:bg-neutral-900/95 backdrop-blur-md border-b border-neutral-200 dark:border-neutral-800 px-4 lg:px-6 flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2.5 min-w-0">
             <div className="lg:hidden">
-              <BrandLogo className="h-8 w-auto object-contain shrink-0" />
+              <BrandLogo className="h-7 w-auto object-contain shrink-0" />
             </div>
             <div className="min-w-0">
-              <p className="font-headline text-title-md lg:text-headline-sm leading-tight truncate">
+              <p className="font-bold text-base leading-tight truncate">
                 {navItems.find((i) => i.path === route)?.label || 'Driver Home'}
               </p>
-              <p className="font-mono text-[11px] text-light-on-surface-variant dark:text-dark-on-surface-variant truncate">
+              <p className="font-mono text-[11px] text-neutral-500 dark:text-neutral-400 truncate">
                 {driver.assignedVehicle} · {company.name}
               </p>
             </div>
           </div>
 
-          <div className="flex items-center gap-gutter-xs shrink-0">
-            <button
-              type="button"
+          <div className="flex items-center gap-2 shrink-0">
+            {queuedCount > 0 && (
+              <Badge variant="warning" size="sm" dot>
+                {queuedCount} queued
+              </Badge>
+            )}
+            <Button
+              variant="secondary"
+              size="sm"
               onClick={onToggleTheme}
               aria-label="Toggle theme"
-              className="w-9 h-9 rounded-full border border-light-outline-variant dark:border-dark-outline-variant flex items-center justify-center hover:bg-light-surface-container dark:hover:bg-dark-surface-container-high"
+              className="min-h-[40px] h-10 w-10 px-0"
             >
-              <span className="material-symbols-outlined text-[18px]" aria-hidden="true">
-                {isDark ? 'light_mode' : 'dark_mode'}
-              </span>
-            </button>
-            <button
-              type="button"
+              {isDark ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
+            </Button>
+            <Button
+              variant="secondary"
+              size="sm"
               onClick={onLogout}
               aria-label="Sign out"
-              className="px-gutter-md py-gutter-xs rounded-full border border-light-outline-variant dark:border-dark-outline-variant font-label text-label-sm hover:bg-light-surface-container dark:hover:bg-dark-surface-container-high whitespace-nowrap"
+              leftIcon={<LogOut className="h-4 w-4" />}
+              className="min-h-[40px]"
             >
-              Sign Out
-            </button>
+              <span className="hidden sm:inline">Out</span>
+            </Button>
           </div>
         </header>
 
-        {/* Responsive Main Container (Full-width on desktop, comfy on mobile) */}
-        <main className="flex-1 w-full px-gutter-lg lg:px-gutter-xl py-gutter-lg pb-24 lg:pb-gutter-xl flex flex-col gap-gutter-lg">
-          {!isOnline && (
-            <div
-              role="status"
-              className="px-4 py-2.5 rounded-md bg-light-warning-container dark:bg-dark-warning-container text-light-on-warning-container dark:text-dark-on-warning-container font-label text-label-sm flex items-center justify-center gap-2"
-            >
-              <span className="material-symbols-outlined text-[16px]" aria-hidden="true">
-                wifi_off
-              </span>
-              You are offline — reconnect before submitting trip updates.
+        <main className="flex-1 w-full max-w-4xl mx-auto px-4 lg:px-6 py-5 pb-24 lg:pb-8 space-y-5">
+          {/* Network / Offline Queue Banner */}
+          {(!isOnline || queuedCount > 0) && (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-ds border border-warning-border dark:border-amber-800/70 bg-warning-soft dark:bg-amber-950/60 px-4 py-3 text-sm text-warning-text dark:text-amber-200">
+              <div className="flex items-center gap-2 font-semibold">
+                <CloudOff className="h-4 w-4 shrink-0" />
+                <span>
+                  {!isOnline
+                    ? 'Offline mode — updates are saved and will sync automatically.'
+                    : `${queuedCount} update(s) saved locally, ready to sync.`}
+                </span>
+              </div>
+              {isOnline && queuedCount > 0 && (
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  isLoading={isSyncingQueue}
+                  leftIcon={<RefreshCw className="h-4 w-4" />}
+                  onClick={() => void syncPendingQueue()}
+                >
+                  Sync Now
+                </Button>
+              )}
             </div>
           )}
-        {/* ROUTE 1: /driver/home */}
-        {route === '/driver/home' && (
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-gutter-lg items-start">
-            <article className="rounded-lg bg-light-surface-container-lowest/90 dark:bg-dark-surface-container/90 border border-light-outline-variant dark:border-dark-outline-variant p-gutter-xl flex flex-col gap-gutter-md">
-              <div className="flex items-center justify-between gap-gutter-sm">
-                <div>
-                  <span className="font-label text-label-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
-                    Assigned Vehicle
-                  </span>
-                  <h1 className="font-headline text-headline-md font-mono mt-gutter-xs">
-                    {driver.assignedVehicle}
-                  </h1>
-                </div>
-                <span className="px-gutter-md py-gutter-xs rounded-full bg-light-success-container dark:bg-dark-success-container text-light-on-success-container dark:text-dark-on-success-container font-label text-label-sm">
-                  {driver.username}
-                </span>
-              </div>
-              <p className="font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
-                HMV License: <span className="font-mono">{driver.licenseNumber}</span> •{' '}
-                {driver.corridorOrHub}
-              </p>
-            </article>
 
-            {/* Large Check-In / Check-Out Attendance Punch */}
-            <article className="rounded-lg bg-light-inverse-surface dark:bg-dark-surface-container-highest text-light-inverse-on-surface dark:text-dark-on-surface p-gutter-xl flex flex-col gap-gutter-md">
-              <div className="flex items-center justify-between gap-gutter-sm">
-                <div>
-                  <h2 className="font-headline text-headline-sm">
-                    Daily Shift Attendance
-                  </h2>
-                  <p className="font-body text-body-sm opacity-80 mt-gutter-xs">
-                    Syncs live with Office Attendance ({driverAttendance?.shift || 'Morning Shift'})
-                  </p>
-                </div>
-                <span className="px-gutter-md py-gutter-xs rounded-full bg-white/15 font-label text-label-sm whitespace-nowrap">
-                  {driverAttendance?.status || 'Not Punched'}
-                </span>
-              </div>
+          {localNotice && (
+            <Toast
+              variant={localNotice.variant}
+              title={localNotice.title}
+              description={localNotice.description}
+              onDismiss={() => setLocalNotice(null)}
+              className="max-w-none"
+            />
+          )}
 
-              <div className="grid grid-cols-2 gap-gutter-sm py-gutter-xs text-body-sm">
-                <div className="p-gutter-sm rounded-md bg-white/10">
-                  <span className="block opacity-75">Check-In</span>
-                  <span className="font-title tabular-nums">
-                    {driverAttendance?.checkIn || '—'}
-                  </span>
-                </div>
-                <div className="p-gutter-sm rounded-md bg-white/10">
-                  <span className="block opacity-75">Check-Out</span>
-                  <span className="font-title tabular-nums">
-                    {driverAttendance?.checkOut || '—'}
-                  </span>
-                </div>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-gutter-sm">
-                <button
-                  type="button"
-                  disabled={Boolean(isCheckedIn)}
-                  onClick={() => onPunchAttendance(driver.id, 'in')}
-                  className={`py-gutter-md px-gutter-lg rounded-md font-label text-label-lg flex items-center justify-center gap-gutter-xs transition-opacity ${
-                    isCheckedIn
-                      ? 'bg-white/15 opacity-55 cursor-not-allowed'
-                      : 'bg-light-surface-container-lowest dark:bg-dark-primary text-light-primary dark:text-dark-on-primary hover:opacity-95'
-                  }`}
-                >
-                  <span className="material-symbols-outlined text-[20px]" aria-hidden="true">
-                    login
-                  </span>
-                  <span>{isCheckedIn ? 'Checked In' : 'Check-In Shift'}</span>
-                </button>
-
-                <button
-                  type="button"
-                  disabled={!isCheckedIn || Boolean(isCheckedOut)}
-                  onClick={() => onPunchAttendance(driver.id, 'out')}
-                  className={`py-gutter-md px-gutter-lg rounded-md border border-white/30 font-label text-label-lg flex items-center justify-center gap-gutter-xs transition-opacity ${
-                    !isCheckedIn || isCheckedOut
-                      ? 'opacity-45 cursor-not-allowed'
-                      : 'hover:bg-white/10'
-                  }`}
-                >
-                  <span className="material-symbols-outlined text-[20px]" aria-hidden="true">
-                    logout
-                  </span>
-                  <span>{isCheckedOut ? 'Checked Out' : 'Check-Out Shift'}</span>
-                </button>
-              </div>
-            </article>
-
-            {/* Today's Trip Summary */}
-            {activeTrip ? (
-              <article className="rounded-lg bg-light-surface-container-lowest/90 dark:bg-dark-surface-container/90 border border-light-outline-variant dark:border-dark-outline-variant p-gutter-xl flex flex-col gap-gutter-md">
-                <div className="flex items-center justify-between gap-gutter-sm">
-                  <span className="font-mono text-mono-sm">
-                    {activeTrip.bookingCode}
-                  </span>
-                  <span className="px-gutter-md py-gutter-xs rounded-full bg-light-warning-container dark:bg-dark-warning-container text-light-on-warning-container dark:text-dark-on-warning-container font-label text-label-sm">
-                    {activeTrip.driverStep}
-                  </span>
-                </div>
-                <div>
-                  <h2 className="font-headline text-headline-sm">
-                    Today&apos;s Trip: {activeTrip.origin} → {activeTrip.destination}
-                  </h2>
-                  <p className="font-body text-body-md text-light-on-surface-variant dark:text-dark-on-surface-variant mt-gutter-xs">
-                    ETA {activeTrip.eta} • {activeTrip.distanceKm} km •{' '}
-                    {activeTrip.consignee}
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => onNavigateDriver('/driver/trips')}
-                  className="w-full py-gutter-sm rounded-md bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary font-label text-label-lg"
-                >
-                  Open Trip Controls
-                </button>
-              </article>
-            ) : (
-              <article className="rounded-lg bg-light-surface-container-lowest/90 dark:bg-dark-surface-container/90 border border-light-outline-variant dark:border-dark-outline-variant p-gutter-xl">
-                <p className="font-body text-body-md text-light-on-surface-variant dark:text-dark-on-surface-variant">
-                  No active trips assigned today. Check with {company.hub_city} dispatch.
-                </p>
-              </article>
-            )}
-          </div>
-        )}
-
-        {/* ROUTE 2: /driver/trips */}
-        {route === '/driver/trips' && (
-          <div className="flex flex-col gap-gutter-lg">
-            <h1 className="font-headline text-headline-md">
-              Assigned Trips &amp; Next Booking
-            </h1>
-
-            {driverTrips.length === 0 ? (
-              <article className="rounded-lg bg-light-surface-container-lowest/90 dark:bg-dark-surface-container/90 border border-light-outline-variant dark:border-dark-outline-variant p-gutter-xl">
-                <p className="font-body text-body-md text-light-on-surface-variant dark:text-dark-on-surface-variant">
-                  No trips assigned to {driver.name}.
-                </p>
-              </article>
-            ) : (
-              driverTrips.map((trip) => {
-                const currentIdx = DRIVER_TRIP_STEPS.indexOf(trip.driverStep);
-                const nextStep = DRIVER_TRIP_STEPS[currentIdx + 1];
-
-                return (
-                  <article
-                    key={trip.id}
-                    className="rounded-lg bg-light-surface-container-lowest/90 dark:bg-dark-surface-container/90 border border-light-outline-variant dark:border-dark-outline-variant p-gutter-xl flex flex-col gap-gutter-md"
-                  >
-                    <div className="flex items-center justify-between gap-gutter-sm">
-                      <span className="font-mono text-mono-sm">
-                        {trip.bookingCode} • {trip.vehicleReg}
-                      </span>
-                      <span className="px-gutter-md py-gutter-xs rounded-full bg-light-success-container dark:bg-dark-success-container text-light-on-success-container dark:text-dark-on-success-container font-label text-label-sm">
-                        {trip.driverStep}
-                      </span>
-                    </div>
-
+          {/* ROUTE 1: /driver/home */}
+          {route === '/driver/home' && (
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 items-start">
+              <Card>
+                <CardHeader className="pb-3">
+                  <div className="flex items-center justify-between gap-2">
                     <div>
-                      <h2 className="font-headline text-headline-sm">
-                        {trip.origin} → {trip.destination} ({trip.distanceKm} km)
-                      </h2>
-                      <p className="font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant mt-gutter-xs">
-                        ETA {trip.eta} • Consignee: {trip.consignee}
-                      </p>
+                      <CardDescription>Assigned Vehicle</CardDescription>
+                      <CardTitle className="font-mono text-xl mt-0.5">
+                        {driver.assignedVehicle}
+                      </CardTitle>
                     </div>
+                    <Badge variant="success" dot>
+                      {driver.username}
+                    </Badge>
+                  </div>
+                </CardHeader>
+                <CardContent className="text-sm text-neutral-500 dark:text-neutral-400">
+                  HMV License:{' '}
+                  <span className="font-mono text-neutral-800 dark:text-neutral-200">
+                    {driver.licenseNumber}
+                  </span>{' '}
+                  · {driver.corridorOrHub}
+                </CardContent>
+              </Card>
 
-                    <div className="p-gutter-md rounded-md bg-light-surface-container-low dark:bg-dark-surface-container-high font-body text-body-sm">
-                      <span className="block font-label text-label-sm text-light-on-surface-variant dark:text-dark-on-surface-variant mb-gutter-xs">
-                        Cargo Summary
+              <Card>
+                <CardHeader className="pb-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <div>
+                      <CardTitle>Shift Attendance</CardTitle>
+                      <CardDescription>
+                        {driverAttendance?.checkIn || '—'} in ·{' '}
+                        {driverAttendance?.checkOut || '—'} out
+                      </CardDescription>
+                    </div>
+                    <Badge
+                      variant={
+                        driverAttendance?.status
+                          ? getStatusBadgeVariant(driverAttendance.status)
+                          : 'neutral'
+                      }
+                      dot
+                    >
+                      {driverAttendance?.status || 'Not Punched'}
+                    </Badge>
+                  </div>
+                </CardHeader>
+                <CardContent className="grid grid-cols-2 gap-2">
+                  <Button
+                    variant="primary"
+                    size="lg"
+                    fullWidth
+                    disabled={Boolean(isCheckedIn)}
+                    onClick={() =>
+                      void runOrQueue(
+                        {
+                          kind: 'attendance',
+                          payload: { driverId: driver.id, action: 'in' },
+                        },
+                        () => onPunchAttendance(driver.id, 'in')
+                      )
+                    }
+                  >
+                    {isCheckedIn ? 'Checked In' : 'Check In'}
+                  </Button>
+                  <Button
+                    variant="secondary"
+                    size="lg"
+                    fullWidth
+                    disabled={!isCheckedIn || Boolean(isCheckedOut)}
+                    onClick={() =>
+                      void runOrQueue(
+                        {
+                          kind: 'attendance',
+                          payload: { driverId: driver.id, action: 'out' },
+                        },
+                        () => onPunchAttendance(driver.id, 'out')
+                      )
+                    }
+                  >
+                    {isCheckedOut ? 'Checked Out' : 'Check Out'}
+                  </Button>
+                </CardContent>
+              </Card>
+
+              {activeTrip ? (
+                <Card className="lg:col-span-2">
+                  <CardHeader>
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-mono text-xs font-semibold text-neutral-500 dark:text-neutral-400">
+                        {activeTrip.bookingCode}
                       </span>
-                      <span>{trip.cargoSummary}</span>
-                    </div>
-
-                    {/* Forward-Only Stepper Progression (Synced with Office Portal) */}
-                    <div className="flex flex-wrap gap-gutter-xs">
-                      {DRIVER_TRIP_STEPS.map((step, idx) => {
-                        const completed = idx <= currentIdx;
-                        const isLocked = idx <= currentIdx;
-                        return (
-                          <button
-                            key={step}
-                            type="button"
-                            disabled={isLocked}
-                            onClick={() => handleRequestTripStep(trip, step)}
-                            className={`px-gutter-sm py-gutter-xs rounded-sm font-label text-label-sm transition-colors disabled:cursor-not-allowed ${
-                              completed
-                                ? 'bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary'
-                                : 'bg-light-surface-container dark:bg-dark-surface-container-high text-light-on-surface-variant dark:text-dark-on-surface-variant hover:opacity-90'
-                            }`}
-                          >
-                            {DRIVER_STEP_LABELS[step]}
-                          </button>
-                        );
-                      })}
-                    </div>
-
-                    <div className="pt-gutter-sm border-t border-light-outline-variant dark:border-dark-outline-variant flex flex-wrap items-center justify-between gap-gutter-sm">
-                      <div className="flex flex-wrap items-center gap-gutter-xs">
-                        <a
-                          href={`tel:${trip.dispatchPhone}`}
-                          className="inline-flex items-center gap-gutter-xs px-gutter-md py-gutter-sm rounded-md border border-light-outline-variant dark:border-dark-outline-variant font-label text-label-md hover:bg-light-surface-container dark:hover:bg-dark-surface-container-high"
-                        >
-                          <span className="material-symbols-outlined text-[18px]" aria-hidden="true">
-                            call
-                          </span>
-                          <span>Call Dispatch</span>
-                        </a>
-                        {trip.driverStep !== 'Delivered' && trip.driverStep !== 'Loading' && (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setErLiters('');
-                              setErCost('');
-                              setErStation('');
-                              setEnRouteFuelTrip(trip);
-                            }}
-                            className="inline-flex items-center gap-1.5 px-gutter-md py-gutter-sm rounded-md border border-light-outline-variant dark:border-dark-outline-variant font-label text-label-md hover:bg-light-surface-container dark:hover:bg-dark-surface-container-high"
-                          >
-                            <span className="material-symbols-outlined text-[18px]" aria-hidden="true">
-                              local_gas_station
-                            </span>
-                            <span>+ Fuel Fill</span>
-                          </button>
+                      <Badge
+                        variant={getStatusBadgeVariant(
+                          optimisticSteps[activeTrip.id] ?? activeTrip.driverStep
                         )}
-                      </div>
-
-                      {nextStep ? (
-                        <button
-                          type="button"
-                          onClick={() => handleRequestTripStep(trip, nextStep)}
-                          className="flex-1 sm:flex-none px-gutter-lg py-gutter-sm rounded-md bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary font-label text-label-lg"
-                        >
-                          Mark {DRIVER_STEP_LABELS[nextStep]} →
-                        </button>
-                      ) : (
-                        <span className="font-label text-label-md text-light-success dark:text-dark-success">
-                          Trip Completed
-                        </span>
-                      )}
+                        dot
+                      >
+                        {optimisticSteps[activeTrip.id] ?? activeTrip.driverStep}
+                      </Badge>
                     </div>
-                  </article>
-                );
-              })
-            )}
-          </div>
-        )}
+                    <CardTitle className="text-lg">
+                      {activeTrip.origin} → {activeTrip.destination}
+                    </CardTitle>
+                    <CardDescription>
+                      {activeTrip.consignee} · ETA {activeTrip.eta} ·{' '}
+                      {activeTrip.distanceKm} km
+                    </CardDescription>
+                  </CardHeader>
+                  <CardContent className="space-y-4">
+                    {/* Quick Trip Actions */}
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      <Button
+                        variant="primary"
+                        size="lg"
+                        fullWidth
+                        onClick={() => onNavigateDriver('/driver/trips')}
+                      >
+                        Open Trip Controls
+                      </Button>
+                      <Button
+                        variant="secondary"
+                        size="lg"
+                        fullWidth
+                        leftIcon={<Fuel className="h-4 w-4" />}
+                        onClick={() => {
+                          setErLiters('');
+                          setErCost('');
+                          setErStation('');
+                          setEnRouteFuelTrip(activeTrip);
+                        }}
+                      >
+                        Log Fuel Fill
+                      </Button>
+                    </div>
+                  </CardContent>
+                </Card>
+              ) : (
+                <Card className="lg:col-span-2" padded={false}>
+                  <EmptyState
+                    icon={<Truck className="h-5 w-5" />}
+                    title="No active trip assigned"
+                    description={`Check with ${company.hub_city || 'office'} dispatch for your next load.`}
+                  />
+                </Card>
+              )}
+            </div>
+          )}
 
-        {/* ROUTE 3: /driver/odometer */}
-        {route === '/driver/odometer' && (
-          <div className="flex flex-col gap-gutter-lg">
-            <h1 className="font-headline text-headline-md">
-              Odometer &amp; Duty Meter
-            </h1>
+          {/* ROUTE 2: /driver/trips (Lightweight 3-Stage Stepper) */}
+          {route === '/driver/trips' && (
+            <div className="space-y-4">
+              <h1 className="text-lg font-bold tracking-tight">Assigned Trips</h1>
 
-            <article className="rounded-lg bg-light-surface-container-lowest/90 dark:bg-dark-surface-container/90 border border-light-outline-variant dark:border-dark-outline-variant p-gutter-xl">
-              <form
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  onSubmitDriverOdometer({
-                    driverId: driver.id,
-                    vehicleReg: driver.assignedVehicle,
-                    startKm: Number(startKm || 0),
-                    endKm: Number(endKm || 0),
-                    photoDataUrl: odoPhotoPreview,
-                  });
-                }}
-                className="flex flex-col gap-gutter-md"
-              >
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-gutter-md">
-                  <div>
-                    <label className="block font-label text-label-md mb-gutter-xs">
-                      Start KM
-                    </label>
-                    <input
+              {driverTrips.length === 0 ? (
+                <Card padded={false}>
+                  <EmptyState
+                    icon={<Route className="h-5 w-5" />}
+                    title="No trips assigned"
+                    description={`No active loads assigned to ${driver.name}.`}
+                  />
+                </Card>
+              ) : (
+                driverTrips.map((trip) => {
+                  const effectiveStep =
+                    optimisticSteps[trip.id] ?? trip.driverStep;
+                  const stageIdx = getSimpleStageIndex(effectiveStep);
+                  const nextAction = getNextSimpleAction(effectiveStep);
+
+                  return (
+                    <Card key={trip.id}>
+                      <CardHeader>
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-mono text-xs font-semibold text-neutral-500 dark:text-neutral-400">
+                            {trip.bookingCode} · {trip.vehicleReg}
+                          </span>
+                          <Badge
+                            variant={getStatusBadgeVariant(effectiveStep)}
+                            dot
+                          >
+                            {effectiveStep}
+                          </Badge>
+                        </div>
+                        <CardTitle className="text-lg">
+                          {trip.origin} → {trip.destination}
+                        </CardTitle>
+                        <CardDescription>
+                          {trip.consignee} · {trip.distanceKm} km · ETA {trip.eta}
+                        </CardDescription>
+                      </CardHeader>
+
+                      <CardContent className="space-y-5">
+                        {/* 3-Stage Progress Stepper: Trip Start -> En Route -> Delivered */}
+                        <ol
+                          aria-label="Trip progress"
+                          className="grid grid-cols-3 gap-2"
+                        >
+                          {SIMPLE_STAGES.map((stage, idx) => {
+                            const completed = stageIdx >= idx;
+                            const isCurrent = stageIdx === idx;
+                            return (
+                              <li
+                                key={stage.id}
+                                className={cn(
+                                  'flex flex-col items-center gap-1.5 rounded-ds border p-2.5 text-center transition-colors',
+                                  completed
+                                    ? 'border-primary-600 bg-primary-50 text-primary-800 dark:border-primary-500 dark:bg-primary-950/60 dark:text-primary-300'
+                                    : 'border-neutral-200 bg-neutral-50 text-neutral-500 dark:border-neutral-800 dark:bg-neutral-800/40 dark:text-neutral-400'
+                                )}
+                              >
+                                <span
+                                  className={cn(
+                                    'flex h-7 w-7 items-center justify-center rounded-full text-xs font-bold',
+                                    completed
+                                      ? 'bg-primary-600 text-white dark:bg-primary-500 dark:text-neutral-950'
+                                      : 'bg-neutral-200 text-neutral-600 dark:bg-neutral-700 dark:text-neutral-300',
+                                    isCurrent && 'ring-2 ring-primary-500/30'
+                                  )}
+                                >
+                                  {completed ? (
+                                    <Check className="h-4 w-4" />
+                                  ) : (
+                                    idx + 1
+                                  )}
+                                </span>
+                                <span className="text-xs font-semibold">
+                                  {stage.label}
+                                </span>
+                              </li>
+                            );
+                          })}
+                        </ol>
+
+                        {/* Large action controls */}
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                          {nextAction ? (
+                            <Button
+                              variant="primary"
+                              size="lg"
+                              fullWidth
+                              onClick={() =>
+                                handleRequestTripStep(trip, nextAction.targetStep)
+                              }
+                            >
+                              {nextAction.label}
+                            </Button>
+                          ) : (
+                            <div className="flex items-center justify-center min-h-[48px]">
+                              <Badge variant="success" dot>
+                                Trip Completed
+                              </Badge>
+                            </div>
+                          )}
+
+                          <div className="grid grid-cols-2 gap-2">
+                            <a
+                              href={`tel:${trip.dispatchPhone}`}
+                              className="inline-flex min-h-[48px] items-center justify-center gap-1.5 rounded-ds border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-900 px-3 text-sm font-semibold hover:bg-neutral-50 dark:hover:bg-neutral-800 transition-colors"
+                            >
+                              <Phone className="h-4 w-4" />
+                              <span>Call</span>
+                            </a>
+                            {effectiveStep !== 'Delivered' && (
+                              <Button
+                                variant="secondary"
+                                size="lg"
+                                fullWidth
+                                leftIcon={<Fuel className="h-4 w-4" />}
+                                onClick={() => {
+                                  setErLiters('');
+                                  setErCost('');
+                                  setErStation('');
+                                  setEnRouteFuelTrip(trip);
+                                }}
+                              >
+                                Fuel
+                              </Button>
+                            )}
+                          </div>
+                        </div>
+                      </CardContent>
+                    </Card>
+                  );
+                })
+              )}
+            </div>
+          )}
+
+          {/* ROUTE 3: /driver/odometer */}
+          {route === '/driver/odometer' && (
+            <div className="space-y-4">
+              <h1 className="text-lg font-bold tracking-tight">Odometer Entry</h1>
+              <Card>
+                <form
+                  onSubmit={async (e) => {
+                    e.preventDefault();
+                    const payload = {
+                      driverId: driver.id,
+                      vehicleReg: driver.assignedVehicle,
+                      startKm: Number(startKm || 0),
+                      endKm: Number(endKm || 0),
+                      photoDataUrl: odoPhotoPreview,
+                    };
+                    const outcome = await runOrQueue(
+                      { kind: 'odometer', payload },
+                      () => onSubmitDriverOdometer(payload)
+                    );
+                    if (outcome === 'synced') {
+                      setLocalNotice({
+                        variant: 'success',
+                        title: 'Odometer synced',
+                        description: 'Reading saved to office duty logs.',
+                      });
+                    }
+                  }}
+                  className="space-y-4"
+                >
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    <Input
+                      label="Start KM"
                       type="number"
+                      inputMode="numeric"
                       min={0}
                       required
                       value={startKm}
                       onChange={(e) => setStartKm(e.target.value)}
-                      className="w-full rounded-md border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-low dark:bg-dark-surface-container-high px-gutter-md py-gutter-sm font-body text-body-md tabular-nums"
+                      className={BIG_NUMERIC_CLASS}
                     />
-                  </div>
-                  <div>
-                    <label className="block font-label text-label-md mb-gutter-xs">
-                      End KM
-                    </label>
-                    <input
+                    <Input
+                      label="End KM"
                       type="number"
+                      inputMode="numeric"
                       min={0}
                       required
                       value={endKm}
                       onChange={(e) => setEndKm(e.target.value)}
-                      className="w-full rounded-md border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-low dark:bg-dark-surface-container-high px-gutter-md py-gutter-sm font-body text-body-md tabular-nums"
+                      className={BIG_NUMERIC_CLASS}
                     />
                   </div>
-                </div>
 
-                <div className="p-gutter-md rounded-md bg-light-surface-container-low dark:bg-dark-surface-container-high flex items-center justify-between">
-                  <span className="font-label text-label-md text-light-on-surface-variant dark:text-dark-on-surface-variant">
-                    Auto-Calculated Distance
-                  </span>
-                  <span className="font-headline text-headline-sm tabular-nums">
-                    {formatKm(calculatedDistance)}
-                  </span>
-                </div>
-
-                <div>
-                  <label className="block font-label text-label-md mb-gutter-xs">
-                    Meter Photo (Optional)
-                  </label>
-                  <input
-                    type="file"
-                    accept="image/*"
-                    onChange={(e) =>
-                      handlePhotoUpload(
-                        e.target.files?.[0],
-                        setOdoPhotoPreview,
-                        setOdoPhotoName
-                      )
-                    }
-                    className="w-full text-body-sm font-body file:mr-gutter-md file:py-gutter-xs file:px-gutter-md file:rounded-md file:border file:border-light-outline-variant dark:file:border-dark-outline-variant file:bg-light-surface-container dark:file:bg-dark-surface-container-high file:font-label file:text-label-sm"
-                  />
-                  {odoPhotoPreview && (
-                    <div className="mt-gutter-sm flex items-center gap-gutter-sm">
-                      <img
-                        src={odoPhotoPreview}
-                        alt="Odometer meter preview"
-                        className="w-16 h-16 rounded-md object-cover border border-light-outline-variant dark:border-dark-outline-variant"
-                      />
-                      <span className="font-body text-body-sm truncate">
-                        {odoPhotoName}
-                      </span>
-                    </div>
-                  )}
-                </div>
-
-                <button
-                  type="submit"
-                  className="w-full py-gutter-sm rounded-md bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary font-label text-label-lg"
-                >
-                  Sync Odometer to Office
-                </button>
-              </form>
-            </article>
-
-            {driverDutyLogs.length > 0 && (
-              <article className="rounded-lg bg-light-surface-container-lowest/90 dark:bg-dark-surface-container/90 border border-light-outline-variant dark:border-dark-outline-variant p-gutter-xl flex flex-col gap-gutter-sm">
-                <h2 className="font-title text-title-md">Recent Duty Logs</h2>
-                {driverDutyLogs.map((log) => (
-                  <div
-                    key={log.id}
-                    className="p-gutter-md rounded-md bg-light-surface-container-low dark:bg-dark-surface-container-high flex items-center justify-between gap-gutter-sm"
-                  >
-                    <div>
-                      <p className="font-mono text-mono-sm">{log.vehicleReg}</p>
-                      <p className="font-body text-body-sm tabular-nums text-light-on-surface-variant dark:text-dark-on-surface-variant">
-                        {formatKm(log.startKm)} → {formatKm(log.endKm)}
-                      </p>
-                    </div>
-                    <span className="font-title text-title-sm tabular-nums">
-                      {formatKm(Math.max(0, log.endKm - log.startKm))}
+                  <div className="rounded-ds border border-neutral-200 dark:border-neutral-800 bg-neutral-50 dark:bg-neutral-800/50 px-4 py-3 flex items-center justify-between">
+                    <span className="text-sm font-medium text-neutral-500 dark:text-neutral-400">
+                      Distance
                     </span>
-                  </div>
-                ))}
-              </article>
-            )}
-          </div>
-        )}
-
-        {/* ROUTE 4: /driver/fuel */}
-        {route === '/driver/fuel' && (
-          <div className="flex flex-col gap-gutter-lg">
-            <h1 className="font-headline text-headline-md">
-              Log Diesel &amp; Recent Fills
-            </h1>
-
-            <article className="rounded-lg bg-light-surface-container-lowest/90 dark:bg-dark-surface-container/90 border border-light-outline-variant dark:border-dark-outline-variant p-gutter-xl">
-              <form
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  onSubmitDriverFuel({
-                    driverId: driver.id,
-                    vehicleReg: driver.assignedVehicle,
-                    liters: Math.max(1, Number(fuelLiters || 0)),
-                    fuelCost: Math.max(0, Number(fuelCost || 0)),
-                    odometerKm: Math.max(0, Number(fuelOdo || 0)),
-                    stationName: stationName.trim() || 'Highway Diesel Bunk',
-                    receiptPhotoUrl: fuelReceiptPreview,
-                  });
-                }}
-                className="flex flex-col gap-gutter-md"
-              >
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-gutter-md">
-                  <div>
-                    <label className="block font-label text-label-md mb-gutter-xs">
-                      Liters Filled
-                    </label>
-                    <input
-                      type="number"
-                      min={1}
-                      required
-                      value={fuelLiters}
-                      onChange={(e) => setFuelLiters(e.target.value)}
-                      className="w-full rounded-md border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-low dark:bg-dark-surface-container-high px-gutter-md py-gutter-sm font-body text-body-md tabular-nums"
-                    />
-                  </div>
-                  <div>
-                    <label className="block font-label text-label-md mb-gutter-xs">
-                      Total Cost (INR)
-                    </label>
-                    <input
-                      type="number"
-                      min={1}
-                      required
-                      value={fuelCost}
-                      onChange={(e) => setFuelCost(e.target.value)}
-                      className="w-full rounded-md border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-low dark:bg-dark-surface-container-high px-gutter-md py-gutter-sm font-body text-body-md tabular-nums"
-                    />
-                  </div>
-                  <div>
-                    <label className="block font-label text-label-md mb-gutter-xs">
-                      Odometer Reading (km)
-                    </label>
-                    <input
-                      type="number"
-                      min={0}
-                      required
-                      value={fuelOdo}
-                      onChange={(e) => setFuelOdo(e.target.value)}
-                      className="w-full rounded-md border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-low dark:bg-dark-surface-container-high px-gutter-md py-gutter-sm font-body text-body-md tabular-nums"
-                    />
-                  </div>
-                  <div>
-                    <label className="block font-label text-label-md mb-gutter-xs">
-                      Fuel Station Name
-                    </label>
-                    <input
-                      type="text"
-                      required
-                      value={stationName}
-                      onChange={(e) => setStationName(e.target.value)}
-                      className="w-full rounded-md border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-low dark:bg-dark-surface-container-high px-gutter-md py-gutter-sm font-body text-body-md"
-                    />
-                  </div>
-                </div>
-
-                <div>
-                  <label className="block font-label text-label-md mb-gutter-xs">
-                    Receipt Photo Upload
-                  </label>
-                  <input
-                    type="file"
-                    accept="image/*"
-                    onChange={(e) =>
-                      handlePhotoUpload(
-                        e.target.files?.[0],
-                        setFuelReceiptPreview,
-                        setFuelReceiptName
-                      )
-                    }
-                    className="w-full text-body-sm font-body file:mr-gutter-md file:py-gutter-xs file:px-gutter-md file:rounded-md file:border file:border-light-outline-variant dark:file:border-dark-outline-variant file:bg-light-surface-container dark:file:bg-dark-surface-container-high file:font-label file:text-label-sm"
-                  />
-                  {fuelReceiptPreview && (
-                    <div className="mt-gutter-sm flex items-center gap-gutter-sm">
-                      <img
-                        src={fuelReceiptPreview}
-                        alt="Fuel receipt preview"
-                        className="w-16 h-16 rounded-md object-cover border border-light-outline-variant dark:border-dark-outline-variant"
-                      />
-                      <span className="font-body text-body-sm truncate">
-                        {fuelReceiptName}
-                      </span>
-                    </div>
-                  )}
-                </div>
-
-                <button
-                  type="submit"
-                  className="w-full py-gutter-sm rounded-md bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary font-label text-label-lg"
-                >
-                  Submit Fuel Entry
-                </button>
-              </form>
-            </article>
-
-            {/* Read-only recent fuel logs */}
-            <article className="rounded-lg bg-light-surface-container-lowest/90 dark:bg-dark-surface-container/90 border border-light-outline-variant dark:border-dark-outline-variant p-gutter-xl flex flex-col gap-gutter-sm">
-              <h2 className="font-title text-title-md">
-                Your Recent Fuel Logs (Read-Only)
-              </h2>
-              {driverFuelLogs.length === 0 ? (
-                <p className="font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
-                  No diesel fills logged yet for {driver.assignedVehicle}.
-                </p>
-              ) : (
-                driverFuelLogs.map((log) => (
-                  <div
-                    key={log.id}
-                    className="p-gutter-md rounded-md bg-light-surface-container-low dark:bg-dark-surface-container-high flex items-center justify-between gap-gutter-sm"
-                  >
-                    <div>
-                      <p className="font-title text-title-sm tabular-nums">
-                        {log.liters} L · {formatINR(log.fuelCost)}
-                      </p>
-                      <p className="font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
-                        {log.loggedAt}
-                      </p>
-                    </div>
-                    <span className="font-mono text-mono-sm tabular-nums">
-                      {log.efficiencyKmPerL.toFixed(2)} km/L
-                    </span>
-                  </div>
-                ))
-              )}
-            </article>
-          </div>
-        )}
-
-        {/* ROUTE 5: /driver/bills */}
-        {route === '/driver/bills' && (
-          <div className="flex flex-col gap-gutter-lg">
-            <div>
-              <h1 className="font-headline text-headline-md">
-                Freight Balance &amp; Personal Batta
-              </h1>
-              <p className="font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
-                Read-only trip collection summary and daily allowance status
-              </p>
-            </div>
-
-            {driverTrips.map((trip) => {
-              const balanceToCollect = Math.max(
-                0,
-                trip.totalPayable - trip.advancePaid
-              );
-              return (
-                <article
-                  key={trip.id}
-                  className="rounded-lg bg-light-surface-container-lowest/90 dark:bg-dark-surface-container/90 border border-light-outline-variant dark:border-dark-outline-variant p-gutter-xl flex flex-col gap-gutter-md"
-                >
-                  <div className="flex items-center justify-between gap-gutter-sm">
-                    <div>
-                      <span className="font-mono text-mono-sm block">
-                        {trip.bookingCode}
-                      </span>
-                      <h2 className="font-title text-title-lg">
-                        {trip.origin} → {trip.destination}
-                      </h2>
-                    </div>
-                    <span
-                      className={`px-gutter-md py-gutter-xs rounded-full font-label text-label-sm ${
-                        trip.battaStatus === 'Settled' ||
-                        trip.battaStatus === 'Approved'
-                          ? 'bg-light-success-container dark:bg-dark-success-container text-light-on-success-container dark:text-dark-on-success-container'
-                          : 'bg-light-warning-container dark:bg-dark-warning-container text-light-on-warning-container dark:text-dark-on-warning-container'
-                      }`}
-                    >
-                      Batta {trip.battaStatus}
+                    <span className="text-xl font-bold tabular-nums">
+                      {formatKm(calculatedDistance)}
                     </span>
                   </div>
 
-                  <div className="grid grid-cols-2 gap-gutter-md pt-gutter-sm border-t border-light-outline-variant dark:border-dark-outline-variant font-body text-body-sm">
-                    <div>
-                      <span className="block text-light-on-surface-variant dark:text-dark-on-surface-variant">
-                        Freight Balance to Collect
-                      </span>
-                      <span className="font-headline text-headline-sm tabular-nums">
-                        {formatINR(balanceToCollect)}
-                      </span>
-                    </div>
-                    <div>
-                      <span className="block text-light-on-surface-variant dark:text-dark-on-surface-variant">
-                        Personal Batta Allowance
-                      </span>
-                      <span className="font-headline text-headline-sm tabular-nums">
-                        {formatINR(trip.driverBatta)}
-                      </span>
-                    </div>
-                    <div>
-                      <span className="block text-light-on-surface-variant dark:text-dark-on-surface-variant">
-                        Consignee
-                      </span>
-                      <span>{trip.consignee}</span>
-                    </div>
-                    <div>
-                      <span className="block text-light-on-surface-variant dark:text-dark-on-surface-variant">
-                        Advance Already Received
-                      </span>
-                      <span className="tabular-nums">
-                        {formatINR(trip.advancePaid)}
-                      </span>
-                    </div>
-                  </div>
-                </article>
-              );
-            })}
-          </div>
-        )}
-      </main>
-      </div>
-
-      {/* Start / End Odometer Modal tied to Load Lifecycle */}
-      {tripOdoPrompt && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm p-gutter-md"
-        >
-          <div className="w-full max-w-md rounded-xl bg-light-surface-container-lowest dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant shadow-2xl p-gutter-xl flex flex-col gap-gutter-md">
-            <div>
-              <p className="font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
-                {tripOdoPrompt.trip.bookingCode} · {tripOdoPrompt.trip.vehicleReg}
-              </p>
-              <h3 className="font-headline text-headline-sm mt-1">
-                {tripOdoPrompt.mode === 'start'
-                  ? 'Enter Starting Odometer (km)'
-                  : 'Enter Ending Odometer (km)'}
-              </h3>
-              <p className="font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant mt-1">
-                {tripOdoPrompt.mode === 'start'
-                  ? 'Record your meter reading before starting the load (Dispatch).'
-                  : 'Record your final meter reading to complete the load (Delivered).'}
-              </p>
-            </div>
-
-            <form
-              onSubmit={async (e) => {
-                e.preventDefault();
-                const kmVal = Math.max(0, Number(promptOdoKm || 0));
-                if (kmVal <= 0) return;
-                setIsUpdatingStep(true);
-                try {
-                  const lastDuty = driverDutyLogs.find(
-                    (d) => d.vehicleReg === tripOdoPrompt.trip.vehicleReg
-                  );
-                  if (tripOdoPrompt.mode === 'start') {
-                    try {
-                      if (promptFuelRange) {
-                        sessionStorage.setItem(
-                          `aarfleet_trip_start_fuel_${tripOdoPrompt.trip.id}`,
-                          String(Number(promptFuelRange || 0))
-                        );
-                      }
-                    } catch {
-                      // Ignore
-                    }
-                    await onSubmitDriverOdometer({
-                      driverId: driver.id,
-                      vehicleReg: tripOdoPrompt.trip.vehicleReg,
-                      startKm: kmVal,
-                      endKm: kmVal,
-                    });
-                  } else {
-                    const startKm = lastDuty?.startKm ?? kmVal;
-                    if (podReceiverName || podReceiverPhone || podPhotoPreview) {
-                      try {
-                        sessionStorage.setItem(
-                          `aarfleet_trip_pod_${tripOdoPrompt.trip.id}`,
-                          JSON.stringify({
-                            receiverName: podReceiverName,
-                            receiverPhone: podReceiverPhone,
-                            hasPhoto: Boolean(podPhotoPreview),
-                            capturedAt: new Date().toISOString(),
-                          })
-                        );
-                      } catch {
-                        // Ignore storage limits
-                      }
-                    }
-                    await onSubmitDriverOdometer({
-                      driverId: driver.id,
-                      vehicleReg: tripOdoPrompt.trip.vehicleReg,
-                      startKm,
-                      endKm: Math.max(startKm, kmVal),
-                      photoDataUrl: podPhotoPreview,
-                    });
-                  }
-                  await onAdvanceTripStep(
-                    tripOdoPrompt.trip.id,
-                    tripOdoPrompt.nextStep
-                  );
-                  setTripOdoPrompt(null);
-                } finally {
-                  setIsUpdatingStep(false);
-                }
-              }}
-              className="flex flex-col gap-gutter-md"
-            >
-              <div>
-                <label className="block font-label text-label-sm mb-1">
-                  {tripOdoPrompt.mode === 'start'
-                    ? 'Starting Meter Reading (km)'
-                    : 'Ending Meter Reading (km)'}
-                </label>
-                <input
-                  type="number"
-                  required
-                  min={1}
-                  placeholder="e.g. 142500"
-                  value={promptOdoKm}
-                  onChange={(e) => setPromptOdoKm(e.target.value)}
-                  className="w-full rounded-md border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-low dark:bg-dark-surface-container-high px-gutter-md py-gutter-sm font-mono text-title-md tabular-nums"
-                />
-                <div className="mt-3">
-                  <label className="block font-label text-label-sm mb-1">
-                    {tripOdoPrompt.mode === 'start'
-                      ? 'Approx. Fuel at Start (Liters)'
-                      : 'Approx. Remaining Fuel (Liters)'}
-                  </label>
-                  <input
-                    type="number"
-                    min={0}
-                    step="0.5"
-                    placeholder={tripOdoPrompt.mode === 'start' ? 'e.g. 50' : 'e.g. 15'}
-                    value={promptFuelRange}
-                    onChange={(e) => setPromptFuelRange(e.target.value)}
-                    className="w-full rounded-md border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-low dark:bg-dark-surface-container-high px-gutter-md py-gutter-sm font-body text-body-md tabular-nums"
-                  />
-                </div>
-                {tripOdoPrompt.mode === 'end' && (
-                  <div className="mt-3 pt-3 border-t border-light-outline-variant dark:border-dark-outline-variant flex flex-col gap-2">
-                    <p className="font-label text-label-sm">
-                      POD — Proof of Delivery (Optional)
-                    </p>
-                    <div className="grid grid-cols-2 gap-2">
-                      <input
-                        type="text"
-                        placeholder="Receiver Name"
-                        value={podReceiverName}
-                        onChange={(e) => setPodReceiverName(e.target.value)}
-                        className="rounded-md border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-low dark:bg-dark-surface-container-high px-3 py-2 font-body text-body-sm"
-                      />
-                      <input
-                        type="tel"
-                        placeholder="Receiver Phone"
-                        value={podReceiverPhone}
-                        onChange={(e) => setPodReceiverPhone(e.target.value)}
-                        className="rounded-md border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-low dark:bg-dark-surface-container-high px-3 py-2 font-body text-body-sm"
-                      />
-                    </div>
-                    <label className="inline-flex items-center justify-center gap-2 px-3 py-2 rounded-md border border-dashed border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-low/60 dark:bg-dark-surface-container-high/60 font-label text-label-sm cursor-pointer hover:bg-light-surface-container">
-                      <span className="material-symbols-outlined text-[18px]" aria-hidden="true">
-                        photo_camera
-                      </span>
+                  <div className="space-y-2">
+                    <label className="inline-flex w-full min-h-[48px] items-center justify-center gap-2 rounded-ds border border-dashed border-neutral-300 dark:border-neutral-700 bg-neutral-50 dark:bg-neutral-800/40 px-4 text-sm font-semibold cursor-pointer hover:bg-neutral-100 dark:hover:bg-neutral-800">
+                      <Camera className="h-4 w-4" />
                       <span>
-                        {podPhotoPreview ? 'POD Photo Attached ✓ (Retake)' : 'Snap / Upload Signed LR Photo'}
+                        {odoPhotoPreview ? 'Retake Meter Photo' : 'Snap Meter Photo'}
                       </span>
                       <input
                         type="file"
                         accept="image/*"
                         capture="environment"
                         className="sr-only"
-                        onChange={(e) => {
-                          const file = e.target.files?.[0];
-                          if (!file) return;
-                          const reader = new FileReader();
-                          reader.onload = () => {
-                            if (typeof reader.result === 'string') {
-                              setPodPhotoPreview(reader.result);
-                            }
-                          };
-                          reader.readAsDataURL(file);
-                        }}
+                        onChange={(e) =>
+                          void handleCompressedPhoto(
+                            e.target.files?.[0],
+                            setOdoPhotoPreview,
+                            null,
+                            setOdoPhotoInfo
+                          )
+                        }
                       />
                     </label>
-                    {podPhotoPreview && (
-                      <img
-                        src={podPhotoPreview}
-                        alt="POD Preview"
-                        className="w-full max-h-28 object-cover rounded-md border border-light-outline-variant dark:border-dark-outline-variant"
-                      />
+                    {odoPhotoInfo && (
+                      <p className="text-xs text-neutral-500 dark:text-neutral-400">
+                        {odoPhotoInfo}
+                      </p>
                     )}
                   </div>
-                )}
-                {tripOdoPrompt.mode === 'end' && (() => {
-                  const lastDuty = driverDutyLogs.find(
-                    (d) => d.vehicleReg === tripOdoPrompt.trip.vehicleReg
-                  );
-                  const startKm = lastDuty?.startKm ?? 0;
-                  const dist = Math.max(0, Number(promptOdoKm || 0) - startKm);
-                  let startFuel = 0;
-                  try {
-                    startFuel = Number(
-                      sessionStorage.getItem(
-                        `aarfleet_trip_start_fuel_${tripOdoPrompt.trip.id}`
-                      ) || 0
+
+                  <Button type="submit" variant="primary" size="lg" fullWidth>
+                    Save Odometer
+                  </Button>
+                </form>
+              </Card>
+            </div>
+          )}
+
+          {/* ROUTE 4: /driver/fuel */}
+          {route === '/driver/fuel' && (
+            <div className="space-y-4">
+              <h1 className="text-lg font-bold tracking-tight">Log Diesel Fill</h1>
+              <Card>
+                <form
+                  onSubmit={async (e) => {
+                    e.preventDefault();
+                    let receiptUrl = fuelReceiptPreview;
+                    if (isOnline && fuelReceiptBlob) {
+                      try {
+                        receiptUrl = await uploadPodPhotoToStorage({
+                          blob: fuelReceiptBlob,
+                          companyId: company.company_id,
+                          tripId: activeTrip?.id || 'general',
+                          prefix: 'fuel',
+                        });
+                      } catch {
+                        // Keep compressed local preview fallback
+                      }
+                    }
+                    const payload = {
+                      driverId: driver.id,
+                      vehicleReg: driver.assignedVehicle,
+                      liters: Math.max(1, Number(fuelLiters || 0)),
+                      fuelCost: Math.max(0, Number(fuelCost || 0)),
+                      odometerKm: Math.max(0, Number(fuelOdo || 0)),
+                      stationName: stationName.trim() || 'Highway Diesel Bunk',
+                      receiptPhotoUrl: receiptUrl,
+                    };
+                    const outcome = await runOrQueue(
+                      { kind: 'fuel', payload },
+                      () => onSubmitDriverFuel(payload)
                     );
-                  } catch {
-                    startFuel = 0;
-                  }
-                  const enRouteLiters = driverFuelLogs
-                    .filter((f) => f.vehicleReg === tripOdoPrompt.trip.vehicleReg)
-                    .reduce((sum, f) => sum + (f.liters || 0), 0);
-                  const endFuel = Math.max(0, Number(promptFuelRange || 0));
-                  const usedFuel = Math.max(0, startFuel + enRouteLiters - endFuel);
-                  const estMileage = usedFuel > 0 ? dist / usedFuel : 0;
-                  return startKm > 0 ? (
-                    <div className="mt-2 p-2.5 rounded-md bg-light-surface-container-low dark:bg-dark-surface-container-high font-body text-[12px] tabular-nums flex flex-col gap-0.5">
+                    if (outcome === 'synced') {
+                      setLocalNotice({
+                        variant: 'success',
+                        title: 'Fuel entry synced',
+                        description: 'Diesel fill recorded with the office.',
+                      });
+                    }
+                    setFuelLiters('');
+                    setFuelCost('');
+                    setFuelReceiptPreview(undefined);
+                    setFuelReceiptBlob(null);
+                    setFuelReceiptInfo('');
+                  }}
+                  className="space-y-4"
+                >
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    <Input
+                      label="Liters Filled"
+                      type="number"
+                      inputMode="decimal"
+                      step="0.1"
+                      min={1}
+                      required
+                      placeholder="e.g. 95"
+                      value={fuelLiters}
+                      onChange={(e) => setFuelLiters(e.target.value)}
+                      className={BIG_NUMERIC_CLASS}
+                    />
+                    <Input
+                      label="Total Cost (₹)"
+                      type="number"
+                      inputMode="numeric"
+                      min={1}
+                      required
+                      placeholder="e.g. 8978"
+                      value={fuelCost}
+                      onChange={(e) => setFuelCost(e.target.value)}
+                      className={BIG_NUMERIC_CLASS}
+                    />
+                    <Input
+                      label="Odometer (km)"
+                      type="number"
+                      inputMode="numeric"
+                      min={0}
+                      required
+                      value={fuelOdo}
+                      onChange={(e) => setFuelOdo(e.target.value)}
+                      className={BIG_NUMERIC_CLASS}
+                    />
+                    <Input
+                      label="Station Name"
+                      placeholder="e.g. Ulundurpet HPCL"
+                      value={stationName}
+                      onChange={(e) => setStationName(e.target.value)}
+                      className="min-h-[52px]"
+                    />
+                  </div>
+
+                  <div className="space-y-2">
+                    <label className="inline-flex w-full min-h-[48px] items-center justify-center gap-2 rounded-ds border border-dashed border-neutral-300 dark:border-neutral-700 bg-neutral-50 dark:bg-neutral-800/40 px-4 text-sm font-semibold cursor-pointer hover:bg-neutral-100 dark:hover:bg-neutral-800">
+                      <Camera className="h-4 w-4" />
                       <span>
-                        Start KM: {formatKm(startKm)} · Trip Run: <strong>{formatKm(dist)}</strong>
+                        {fuelReceiptPreview
+                          ? 'Retake Receipt Photo'
+                          : 'Snap Receipt Photo'}
                       </span>
-                      {usedFuel > 0 && (
-                        <span>
-                          Est. Fuel Used: <strong>{usedFuel.toFixed(1)} L</strong> · Mileage:{' '}
-                          <strong>{estMileage.toFixed(2)} km/L</strong>
-                        </span>
-                      )}
-                    </div>
-                  ) : null;
-                })()}
-              </div>
+                      <input
+                        type="file"
+                        accept="image/*"
+                        capture="environment"
+                        className="sr-only"
+                        onChange={(e) =>
+                          void handleCompressedPhoto(
+                            e.target.files?.[0],
+                            setFuelReceiptPreview,
+                            setFuelReceiptBlob,
+                            setFuelReceiptInfo
+                          )
+                        }
+                      />
+                    </label>
+                    {fuelReceiptInfo && (
+                      <p className="text-xs text-neutral-500 dark:text-neutral-400">
+                        {fuelReceiptInfo}
+                      </p>
+                    )}
+                  </div>
 
-              <div className="flex justify-end gap-gutter-sm">
-                <button
-                  type="button"
-                  disabled={isUpdatingStep}
-                  onClick={() => setTripOdoPrompt(null)}
-                  className="px-gutter-lg py-gutter-xs rounded-md border border-light-outline-variant dark:border-dark-outline-variant font-label text-label-md"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  disabled={isUpdatingStep}
-                  className="px-gutter-lg py-gutter-xs rounded-md bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary font-label text-label-md disabled:opacity-60"
-                >
-                  {isUpdatingStep
-                    ? 'Saving...'
-                    : tripOdoPrompt.mode === 'start'
-                      ? 'Save & Start Trip'
-                      : 'Save & Complete Trip'}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
+                  <Button type="submit" variant="primary" size="lg" fullWidth>
+                    Save Fuel Entry
+                  </Button>
+                </form>
+              </Card>
+            </div>
+          )}
 
-      {/* En-Route Fuel Fill Modal tied to Active Trip */}
-      {enRouteFuelTrip && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm p-gutter-md"
-        >
-          <div className="w-full max-w-md rounded-xl bg-light-surface-container-lowest dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant shadow-2xl p-gutter-xl flex flex-col gap-gutter-md">
-            <div>
-              <p className="font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
-                {enRouteFuelTrip.bookingCode} · {enRouteFuelTrip.vehicleReg}
-              </p>
-              <h3 className="font-headline text-headline-sm mt-1">
-                Log En-Route Fuel Fill
-              </h3>
+          {/* ROUTE 5: /driver/bills */}
+          {route === '/driver/bills' && (
+            <div className="space-y-4">
+              <h1 className="text-lg font-bold tracking-tight">
+                Freight Balance &amp; Batta
+              </h1>
+
+              {driverTrips.length === 0 ? (
+                <Card padded={false}>
+                  <EmptyState
+                    icon={<Receipt className="h-5 w-5" />}
+                    title="No bills yet"
+                    description="Completed and active trip balances appear here."
+                  />
+                </Card>
+              ) : (
+                driverTrips.map((trip) => {
+                  const balanceToCollect = Math.max(
+                    0,
+                    trip.totalPayable - trip.advancePaid
+                  );
+                  return (
+                    <Card key={trip.id}>
+                      <CardHeader className="pb-3">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-mono text-xs text-neutral-500 dark:text-neutral-400">
+                            {trip.bookingCode}
+                          </span>
+                          <Badge
+                            variant={getStatusBadgeVariant(trip.battaStatus)}
+                            dot
+                          >
+                            Batta {trip.battaStatus}
+                          </Badge>
+                        </div>
+                        <CardTitle>
+                          {trip.origin} → {trip.destination}
+                        </CardTitle>
+                        <CardDescription>{trip.consignee}</CardDescription>
+                      </CardHeader>
+                      <CardContent className="grid grid-cols-2 gap-3 text-sm pt-2 border-t border-neutral-100 dark:border-neutral-800">
+                        <div>
+                          <span className="block text-xs text-neutral-500 dark:text-neutral-400">
+                            Balance to Collect
+                          </span>
+                          <span className="text-lg font-bold tabular-nums">
+                            {formatINR(balanceToCollect)}
+                          </span>
+                        </div>
+                        <div>
+                          <span className="block text-xs text-neutral-500 dark:text-neutral-400">
+                            Personal Batta
+                          </span>
+                          <span className="text-lg font-bold tabular-nums text-primary-700 dark:text-primary-400">
+                            {formatINR(trip.driverBatta)}
+                          </span>
+                        </div>
+                      </CardContent>
+                    </Card>
+                  );
+                })
+              )}
+            </div>
+          )}
+        </main>
+      </div>
+
+      {/* Trip Start / Delivery Modal (Large Numeric Keypad + Compressed POD Photo Upload) */}
+      <Modal
+        open={Boolean(tripOdoPrompt)}
+        onClose={() => !isUpdatingStep && setTripOdoPrompt(null)}
+        title={
+          tripOdoPrompt?.mode === 'start'
+            ? 'Start Trip — Meter Reading'
+            : 'Complete Delivery — POD'
+        }
+        description={
+          tripOdoPrompt
+            ? `${tripOdoPrompt.trip.bookingCode} · ${tripOdoPrompt.trip.vehicleReg}`
+            : undefined
+        }
+      >
+        {tripOdoPrompt && (
+          <form
+            onSubmit={async (e) => {
+              e.preventDefault();
+              const kmVal = Math.max(0, Number(promptOdoKm || 0));
+              if (kmVal <= 0) return;
+              setIsUpdatingStep(true);
+              try {
+                let uploadedPodUrl = podPhotoPreview;
+                if (
+                  tripOdoPrompt.mode === 'end' &&
+                  isOnline &&
+                  podPhotoBlob
+                ) {
+                  try {
+                    uploadedPodUrl = await uploadPodPhotoToStorage({
+                      blob: podPhotoBlob,
+                      companyId: company.company_id,
+                      tripId: tripOdoPrompt.trip.id,
+                      prefix: 'pod',
+                    });
+                  } catch {
+                    // Fallback gracefully to compressed preview URL
+                  }
+                }
+
+                const lastDuty = driverDutyLogs.find(
+                  (d) => d.vehicleReg === tripOdoPrompt.trip.vehicleReg
+                );
+                const startKmVal =
+                  tripOdoPrompt.mode === 'start'
+                    ? kmVal
+                    : lastDuty?.startKm ?? kmVal;
+                const endKmVal =
+                  tripOdoPrompt.mode === 'start'
+                    ? kmVal
+                    : Math.max(startKmVal, kmVal);
+
+                const odoPayload = {
+                  driverId: driver.id,
+                  vehicleReg: tripOdoPrompt.trip.vehicleReg,
+                  startKm: startKmVal,
+                  endKm: endKmVal,
+                  photoDataUrl:
+                    tripOdoPrompt.mode === 'end' ? uploadedPodUrl : undefined,
+                };
+
+                await runOrQueue({ kind: 'odometer', payload: odoPayload }, () =>
+                  onSubmitDriverOdometer(odoPayload)
+                );
+
+                setOptimisticSteps((prev) => ({
+                  ...prev,
+                  [tripOdoPrompt.trip.id]: tripOdoPrompt.nextStep,
+                }));
+
+                const stepRes = await runOrQueue(
+                  {
+                    kind: 'trip-step',
+                    payload: {
+                      tripId: tripOdoPrompt.trip.id,
+                      nextStep: tripOdoPrompt.nextStep,
+                    },
+                  },
+                  () =>
+                    onAdvanceTripStep(
+                      tripOdoPrompt.trip.id,
+                      tripOdoPrompt.nextStep
+                    )
+                );
+
+                if (stepRes === 'synced') {
+                  setLocalNotice({
+                    variant: 'success',
+                    title:
+                      tripOdoPrompt.mode === 'start'
+                        ? 'Trip started'
+                        : 'Delivery completed',
+                    description:
+                      tripOdoPrompt.mode === 'end' && uploadedPodUrl
+                        ? 'Compressed POD photo uploaded to storage.'
+                        : 'Status synced with office.',
+                  });
+                }
+
+                setTripOdoPrompt(null);
+              } finally {
+                setIsUpdatingStep(false);
+              }
+            }}
+            className="space-y-4"
+          >
+            <Input
+              label={
+                tripOdoPrompt.mode === 'start'
+                  ? 'Starting Meter Reading (km)'
+                  : 'Ending Meter Reading (km)'
+              }
+              type="number"
+              inputMode="numeric"
+              min={1}
+              required
+              placeholder="e.g. 142500"
+              value={promptOdoKm}
+              onChange={(e) => setPromptOdoKm(e.target.value)}
+              className={BIG_NUMERIC_CLASS}
+            />
+
+            <Input
+              label={
+                tripOdoPrompt.mode === 'start'
+                  ? 'Approx. Fuel at Start (Liters)'
+                  : 'Remaining Fuel (Liters)'
+              }
+              type="number"
+              inputMode="decimal"
+              step="0.5"
+              min={0}
+              placeholder={tripOdoPrompt.mode === 'start' ? 'e.g. 50' : 'e.g. 15'}
+              value={promptFuelRange}
+              onChange={(e) => setPromptFuelRange(e.target.value)}
+              className={BIG_NUMERIC_CLASS}
+            />
+
+            {tripOdoPrompt.mode === 'end' && (
+              <div className="pt-3 border-t border-neutral-200 dark:border-neutral-800 space-y-3">
+                <p className="text-sm font-semibold">
+                  POD — Proof of Delivery (Optional)
+                </p>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <Input
+                    label="Receiver Name"
+                    placeholder="Full name"
+                    value={podReceiverName}
+                    onChange={(e) => setPodReceiverName(e.target.value)}
+                  />
+                  <Input
+                    label="Receiver Phone"
+                    type="tel"
+                    inputMode="tel"
+                    placeholder="10-digit mobile"
+                    value={podReceiverPhone}
+                    onChange={(e) => setPodReceiverPhone(e.target.value)}
+                  />
+                </div>
+
+                <label className="inline-flex w-full min-h-[52px] items-center justify-center gap-2 rounded-ds border border-dashed border-neutral-300 dark:border-neutral-700 bg-neutral-50 dark:bg-neutral-800/40 px-4 text-sm font-semibold cursor-pointer hover:bg-neutral-100 dark:hover:bg-neutral-800">
+                  <Camera className="h-4 w-4" />
+                  <span>
+                    {isCompressingPod
+                      ? 'Compressing photo...'
+                      : podPhotoPreview
+                        ? 'POD Attached ✓ (Retake)'
+                        : 'Snap Signed LR / POD Photo'}
+                  </span>
+                  <input
+                    type="file"
+                    accept="image/*"
+                    capture="environment"
+                    className="sr-only"
+                    onChange={(e) =>
+                      void handleCompressedPhoto(
+                        e.target.files?.[0],
+                        setPodPhotoPreview,
+                        setPodPhotoBlob,
+                        setPodCompressInfo,
+                        setIsCompressingPod
+                      )
+                    }
+                  />
+                </label>
+
+                {podCompressInfo && (
+                  <p className="text-xs text-primary-700 dark:text-primary-400 font-medium">
+                    {podCompressInfo}
+                  </p>
+                )}
+
+                {podPhotoPreview && (
+                  <img
+                    src={podPhotoPreview}
+                    alt="Compressed POD preview"
+                    className="w-full max-h-36 object-cover rounded-ds border border-neutral-200 dark:border-neutral-800"
+                  />
+                )}
+              </div>
+            )}
+
+            <div className="flex justify-end gap-2 pt-2">
+              <Button
+                variant="secondary"
+                disabled={isUpdatingStep}
+                onClick={() => setTripOdoPrompt(null)}
+              >
+                Cancel
+              </Button>
+              <Button
+                type="submit"
+                variant="primary"
+                size="lg"
+                isLoading={isUpdatingStep}
+              >
+                {tripOdoPrompt.mode === 'start'
+                  ? 'Save & Start Trip'
+                  : 'Save & Complete'}
+              </Button>
+            </div>
+          </form>
+        )}
+      </Modal>
+
+      {/* En-Route Fuel Fill Modal (Large Numeric Keypad + Offline Queue) */}
+      <Modal
+        open={Boolean(enRouteFuelTrip)}
+        onClose={() => !isSavingErFuel && setEnRouteFuelTrip(null)}
+        title="Log Fuel Fill"
+        description={
+          enRouteFuelTrip
+            ? `${enRouteFuelTrip.bookingCode} · ${enRouteFuelTrip.vehicleReg}`
+            : undefined
+        }
+      >
+        {enRouteFuelTrip && (
+          <form
+            onSubmit={async (e) => {
+              e.preventDefault();
+              const lastDuty = driverDutyLogs.find(
+                (d) => d.vehicleReg === enRouteFuelTrip.vehicleReg
+              );
+              const payload = {
+                driverId: driver.id,
+                vehicleReg: enRouteFuelTrip.vehicleReg,
+                liters: Math.max(1, Number(erLiters || 0)),
+                fuelCost: Math.max(0, Number(erCost || 0)),
+                odometerKm: lastDuty?.endKm || lastDuty?.startKm || 0,
+                stationName: erStation.trim() || 'Highway Fuel Station',
+              };
+              setIsSavingErFuel(true);
+              try {
+                const outcome = await runOrQueue(
+                  { kind: 'fuel', payload },
+                  () => onSubmitDriverFuel(payload)
+                );
+                if (outcome === 'synced') {
+                  setLocalNotice({
+                    variant: 'success',
+                    title: 'Fuel fill saved',
+                    description: 'Synced with office fuel logs.',
+                  });
+                }
+                setEnRouteFuelTrip(null);
+              } finally {
+                setIsSavingErFuel(false);
+              }
+            }}
+            className="space-y-4"
+          >
+            <div className="grid grid-cols-2 gap-3">
+              <Input
+                label="Diesel (Liters)"
+                type="number"
+                inputMode="decimal"
+                step="0.1"
+                min={1}
+                required
+                placeholder="60"
+                value={erLiters}
+                onChange={(e) => setErLiters(e.target.value)}
+                className={BIG_NUMERIC_CLASS}
+              />
+              <Input
+                label="Amount (₹)"
+                type="number"
+                inputMode="numeric"
+                min={1}
+                required
+                placeholder="5600"
+                value={erCost}
+                onChange={(e) => setErCost(e.target.value)}
+                className={BIG_NUMERIC_CLASS}
+              />
             </div>
 
-            <form
-              onSubmit={async (e) => {
-                e.preventDefault();
-                const litersNum = Math.max(1, Number(erLiters || 0));
-                const costNum = Math.max(0, Number(erCost || 0));
-                const lastDuty = driverDutyLogs.find(
-                  (d) => d.vehicleReg === enRouteFuelTrip.vehicleReg
-                );
-                setIsSavingErFuel(true);
-                try {
-                  await onSubmitDriverFuel({
-                    driverId: driver.id,
-                    vehicleReg: enRouteFuelTrip.vehicleReg,
-                    liters: litersNum,
-                    fuelCost: costNum,
-                    odometerKm: lastDuty?.endKm || lastDuty?.startKm || 0,
-                    stationName: erStation.trim() || 'Highway Fuel Station',
-                  });
-                  setEnRouteFuelTrip(null);
-                } finally {
-                  setIsSavingErFuel(false);
-                }
-              }}
-              className="flex flex-col gap-gutter-md"
-            >
-              <div className="grid grid-cols-2 gap-gutter-sm">
-                <div>
-                  <label className="block font-label text-label-sm mb-1">
-                    Diesel (Liters)
-                  </label>
-                  <input
-                    type="number"
-                    required
-                    min={1}
-                    placeholder="e.g. 60"
-                    value={erLiters}
-                    onChange={(e) => setErLiters(e.target.value)}
-                    className="w-full rounded-md border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-low dark:bg-dark-surface-container-high px-3 py-2 font-body text-body-md tabular-nums"
-                  />
-                </div>
-                <div>
-                  <label className="block font-label text-label-sm mb-1">
-                    Amount (₹)
-                  </label>
-                  <input
-                    type="number"
-                    required
-                    min={1}
-                    placeholder="e.g. 5600"
-                    value={erCost}
-                    onChange={(e) => setErCost(e.target.value)}
-                    className="w-full rounded-md border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-low dark:bg-dark-surface-container-high px-3 py-2 font-body text-body-md tabular-nums"
-                  />
-                </div>
-              </div>
-              <div>
-                <label className="block font-label text-label-sm mb-1">
-                  Pump / Station Name
-                </label>
-                <input
-                  type="text"
-                  placeholder="e.g. HPCL Bypass Bunk"
-                  value={erStation}
-                  onChange={(e) => setErStation(e.target.value)}
-                  className="w-full rounded-md border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-low dark:bg-dark-surface-container-high px-3 py-2 font-body text-body-md"
-                />
-              </div>
-              <div className="flex justify-end gap-gutter-sm">
-                <button
-                  type="button"
-                  disabled={isSavingErFuel}
-                  onClick={() => setEnRouteFuelTrip(null)}
-                  className="px-gutter-lg py-gutter-xs rounded-md border border-light-outline-variant dark:border-dark-outline-variant font-label text-label-md"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  disabled={isSavingErFuel}
-                  className="px-gutter-lg py-gutter-xs rounded-md bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary font-label text-label-md disabled:opacity-60"
-                >
-                  {isSavingErFuel ? 'Saving...' : 'Save Fuel Fill'}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
+            <Input
+              label="Pump / Station Name"
+              placeholder="e.g. HPCL Bypass Bunk"
+              value={erStation}
+              onChange={(e) => setErStation(e.target.value)}
+            />
+
+            <div className="flex justify-end gap-2 pt-2">
+              <Button
+                variant="secondary"
+                disabled={isSavingErFuel}
+                onClick={() => setEnRouteFuelTrip(null)}
+              >
+                Cancel
+              </Button>
+              <Button
+                type="submit"
+                variant="primary"
+                size="lg"
+                isLoading={isSavingErFuel}
+              >
+                Save Fuel Fill
+              </Button>
+            </div>
+          </form>
+        )}
+      </Modal>
 
       {/* Sticky Mobile-Only Driver Bottom Navigation */}
       <nav
         aria-label="Driver Portal Navigation"
-        className="lg:hidden fixed bottom-0 inset-x-0 z-30 bg-light-surface-container-lowest/95 dark:bg-dark-surface-container-low/95 backdrop-blur-md border-t border-light-outline-variant dark:border-dark-outline-variant px-gutter-sm py-gutter-xs grid grid-cols-3 gap-gutter-xs"
+        className="lg:hidden fixed bottom-0 inset-x-0 z-30 bg-white/95 dark:bg-neutral-900/95 backdrop-blur-md border-t border-neutral-200 dark:border-neutral-800 px-2 py-1.5 grid grid-cols-3 gap-1"
       >
         {navItems.map((item) => {
           const active = route === item.path;
@@ -1262,15 +1435,15 @@ export const DriverPortalView: React.FC<DriverPortalViewProps> = ({
               key={item.path}
               type="button"
               onClick={() => onNavigateDriver(item.path)}
-              className={`flex flex-col items-center justify-center py-gutter-xs rounded-md font-label text-label-sm ${
+              aria-current={active ? 'page' : undefined}
+              className={cn(
+                'flex flex-col items-center justify-center gap-0.5 min-h-[48px] py-1.5 rounded-ds text-[11px] font-semibold transition-colors cursor-pointer',
                 active
-                  ? 'text-light-on-surface dark:text-dark-on-surface bg-light-surface-container dark:bg-dark-surface-container'
-                  : 'text-light-on-surface-variant dark:text-dark-on-surface-variant'
-              }`}
+                  ? 'bg-primary-50 text-primary-700 dark:bg-primary-950/60 dark:text-primary-300'
+                  : 'text-neutral-500 dark:text-neutral-400'
+              )}
             >
-              <span className="material-symbols-outlined text-[20px]" aria-hidden="true">
-                {item.icon}
-              </span>
+              {item.icon}
               <span>{item.label}</span>
             </button>
           );
